@@ -354,12 +354,13 @@ interface GameCanvasProps {
   cueConstraint: 'free' | 'behind-head-string'
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
+  onFire?: (dir: Vec2, power: number) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）
   sound: SoundFX                     // 帧内新事件时触发音效
 }
 
 interface AimState { dir: Vec2; power: number; dragging: boolean }
 
-export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, sound }: GameCanvasProps) {
+export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onFire, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
@@ -410,6 +411,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     }
     cueAnimRef.current = { dir: aim.dir, power: aim.power, t0: performance.now(), pos: { ...sim.balls[0].pos } }
     shoot(sim, aim.dir, aim.power)
+    onFire?.(aim.dir, aim.power)
     aimRef.current = null
     predRef.current = null
     // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真且非静止即标记待结算。
@@ -608,7 +610,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       canvas.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKey)
     }
-  }, [sim, controlMode, onShotResolved, onCuePlaced, sound])
+  }, [sim, controlMode, onShotResolved, onCuePlaced, onFire, sound])
 
   return (
     <canvas
