@@ -46,7 +46,10 @@ export function rayCircleHit(p: Vec2, d: Vec2, c: Vec2, r: number): number | nul
   const disc = b * b - (vDot(m, m) - r * r)
   if (disc < 0) return null
   const t = -b - Math.sqrt(disc)
-  return t >= 0 ? t : null
+  if (t >= 0) return t
+  // 起点在圆内时小根为负（入口在射线背后），回退到出口交点（大根）
+  const t2 = -b + Math.sqrt(disc)
+  return t2 >= 0 ? t2 : null
 }
 
 export function closestPointOnSegment(p: Vec2, a: Vec2, b: Vec2): Vec2 {

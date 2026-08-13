@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  vAdd, vCross, vDot, vLen, vNorm, vPerp, vReflect, vRotate, vScale, vSub,
+  vAdd, vClamp, vCross, vDist, vDot, vLen, vNorm, vPerp, vReflect, vRotate, vScale, vSub,
   raySegmentIntersect, rayCircleHit, closestPointOnSegment
 } from './vec'
 
@@ -18,6 +18,8 @@ describe('vec 基础运算', () => {
 
   it('长度与归一化（零向量安全）', () => {
     expect(vLen({ x: 3, y: 4 })).toBe(5)
+    expect(vDist({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5)
+    expect(vClamp(5, 0, 3)).toBe(3)
     expect(vNorm({ x: 0, y: 0 })).toEqual({ x: 0, y: 0 })
     const n = vNorm({ x: 3, y: 4 })
     expect(n.x).toBeCloseTo(0.6, 9)
@@ -67,6 +69,15 @@ describe('rayCircleHit 与 closestPointOnSegment', () => {
 
   it('射线不穿圆返回 null', () => {
     expect(rayCircleHit({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 5, y: 5 }, 2)).toBeNull()
+  })
+
+  it('起点在圆内朝外返回出口交点', () => {
+    expect(rayCircleHit({ x: 1, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, 2)).toBeCloseTo(1, 9)
+    expect(rayCircleHit({ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 0 }, 2)).toBeCloseTo(3, 9)
+  })
+
+  it('起点在圆外背向圆返回 null', () => {
+    expect(rayCircleHit({ x: 5, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }, 2)).toBeNull()
   })
 
   it('线段最近点', () => {
