@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { Simulation } from '../game/physics/engine'
-import { isSettled, shoot, stepSimulation } from '../game/physics/engine'
+import { isSettled, placeCueBall, shoot, stepSimulation } from '../game/physics/engine'
 import type { TableGeom } from '../game/table'
 import type { Ball } from '../game/types'
 import type { ShotOutcome } from '../game/rules/eightball'
@@ -8,6 +8,7 @@ import { predictShot } from '../game/prediction/trajectory'
 import type { PredictionResult } from '../game/prediction/trajectory'
 import type { Vec2 } from '../game/physics/vec'
 import { vDist, vNorm, vSub } from '../game/physics/vec'
+import type { SoundFX } from '../game/audio/sound'
 
 const MARGIN = 40
 
@@ -163,19 +164,29 @@ interface GameCanvasProps {
   sim: Simulation
   controlMode: 'drag' | 'point'      // 操作方式
   enabled: boolean                   // 是否允许输入（回合等待中才 true）
+  cueInHand: boolean                 // 自由球/开球摆放模式（白球掉袋或 phase==='break' 时 true）
+  cueConstraint: 'free' | 'behind-head-string'
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
-  onEventSounds?: () => void         // 帧内新事件时触发音效（Task 10 接入）
+  onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
+  sound: SoundFX                     // 帧内新事件时触发音效
 }
 
 interface AimState { dir: Vec2; power: number; dragging: boolean }
 
-export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }: GameCanvasProps) {
+export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
   const shotFiredRef = useRef(false)
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
+  // cueInHand/cueConstraint 经 ref 使用：不进 effect 依赖，避免摆放状态变化导致监听器重建
+  const placingRef = useRef(false)
+  const placedOnceRef = useRef(false)
+  const cueInHandRef = useRef(cueInHand)
+  cueInHandRef.current = cueInHand
+  const cueConstraintRef = useRef(cueConstraint)
+  cueConstraintRef.current = cueConstraint
 
   const toGame = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
     const canvas = canvasRef.current!
@@ -202,11 +213,17 @@ export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }
 
   const fire = () => {
     const aim = aimRef.current
-    if (!aim || aim.power <= 0.05 || !enabledRef.current) return
+    if (!aim || !enabledRef.current) return
+    if (aim.power <= 0.05) {
+      // 力度不足被拒：清掉残留瞄准，避免幽灵预瞄线与下一次误击球
+      aimRef.current = null
+      predRef.current = null
+      return
+    }
     shoot(sim, aim.dir, aim.power)
     aimRef.current = null
     predRef.current = null
-    // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 的 false→true 跳变。
+    // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真即标记待结算。
     // 这样 App 层直接调 sim.shoot（AI 击球）同样能触发停稳回调。
   }
 
@@ -222,27 +239,75 @@ export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }
     canvas.height = H * dpr
     ctx.scale(dpr, dpr)
 
-    const onMove = (e: MouseEvent) => {
-      if (!enabledRef.current || sim.shotActive) return
+    // sim 变化（新开局/重摆）时重置摆放状态，break 阶段允许重新摆放
+    placedOnceRef.current = false
+
+    const onDown = (e: MouseEvent) => {
+      if (sim.shotActive) return
       const p = toGame(e)
+      const cue = sim.balls[0]
+      if (cueInHandRef.current) {
+        // 自由球（白球掉袋，inPlay=false）：点击任意处开始拖动
+        if (!cue.inPlay) {
+          placingRef.current = true
+          cue.inPlay = true
+          cue.pos = p
+          aimRef.current = null
+          predRef.current = null
+          return
+        }
+        // 摆放后确认即离开 free-ball，不会死锁；break 阶段摆放不流转阶段，
+        // 故仅首次抓球为摆放（placedOnce），之后转为正常瞄准
+        const isBreak = cueConstraintRef.current === 'behind-head-string'
+        if (vDist(p, cue.pos) < cue.radius * 3 && (!isBreak || !placedOnceRef.current)) {
+          placingRef.current = true
+          cue.pos = p
+          aimRef.current = null
+          predRef.current = null
+          return
+        }
+        // 摆放完成后的按下：落入下方正常瞄准逻辑（否则 break 阶段永远无法击球）
+      }
+      if (!enabledRef.current) return
+      if (controlMode === 'drag') {
+        if (vDist(p, cue.pos) < cue.radius * 3) {
+          aimRef.current = { dir: { x: 0, y: 1 }, power: 0, dragging: true }
+          updateAim(p)
+        } else {
+          // 白球 3R 外按下：清掉残留瞄准，避免幽灵预瞄线与误击球
+          aimRef.current = null
+          predRef.current = null
+        }
+      }
+    }
+    const onMove = (e: MouseEvent) => {
+      if (sim.shotActive) return
+      const p = toGame(e)
+      if (placingRef.current) {
+        sim.balls[0].pos = p
+        return
+      }
+      if (!enabledRef.current) return
       if (controlMode === 'drag') {
         if (aimRef.current?.dragging) updateAim(p)
       } else {
         updateAim(p)
       }
     }
-    const onDown = (e: MouseEvent) => {
-      if (!enabledRef.current || sim.shotActive) return
-      const p = toGame(e)
-      const cue = sim.balls[0]
-      if (controlMode === 'drag') {
-        if (vDist(p, cue.pos) < cue.radius * 3) {
-          aimRef.current = { dir: { x: 0, y: 1 }, power: 0, dragging: true }
-          updateAim(p)
-        }
-      }
-    }
     const onUp = () => {
+      if (placingRef.current) {
+        placingRef.current = false
+        const ok = placeCueBall(sim, sim.balls[0].pos, cueConstraintRef.current)
+        if (ok) {
+          // 摆放成功后本次摆放完成：break 阶段后续拖动转为正常瞄准击球
+          placedOnceRef.current = true
+          onCuePlaced(sim.balls[0].pos)
+        } else {
+          // 非法位置：白球保持掉袋状态，等待再次抓取
+          sim.balls[0].inPlay = false
+        }
+        return
+      }
       if (controlMode === 'drag') fire()
     }
     const onClick = () => {
@@ -262,9 +327,15 @@ export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }
     }
     const onKey = (e: KeyboardEvent) => {
       if (controlMode !== 'point' || !enabledRef.current || sim.shotActive) return
-      // 键盘走的也是 onWheel：补上 preventDefault 占位，否则 {deltaY} 假事件会在此处抛 TypeError
-      if (e.key === 'ArrowUp') onWheel({ deltaY: -50, preventDefault: () => {} } as WheelEvent)
-      if (e.key === 'ArrowDown') onWheel({ deltaY: 50, preventDefault: () => {} } as WheelEvent)
+      // 键盘走的也是 onWheel：先 preventDefault 抑制页面滚动，再派发 {deltaY} 假事件
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        onWheel({ deltaY: -50, preventDefault: () => {} } as WheelEvent)
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        onWheel({ deltaY: 50, preventDefault: () => {} } as WheelEvent)
+      }
     }
     canvas.addEventListener('mousemove', onMove)
     canvas.addEventListener('mousedown', onDown)
@@ -279,8 +350,18 @@ export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }
       const dt = Math.min((now - last) / 1000, 0.05)
       last = now
       const wasActive = sim.shotActive
-      if (!wasActive && sim.shotActive) shotFiredRef.current = true
+      // shotActive 的 false→true 跳变只可能发生在帧间隙（事件处理器/AI setTimeout 中调用 shoot），
+      // 逐帧比对 wasActive 永远看不到该跳变；改为“shotActive 为真即标记待结算”，
+      // 否则 onShotResolved 永不触发、回合永不流转
+      if (sim.shotActive && !shotFiredRef.current) shotFiredRef.current = true
+      // 音效：对比帧内 events 增量，含进袋事件播 pocket，否则播撞击
+      const eventsBefore = sim.events.length
       if (!isSettled(sim)) stepSimulation(sim, dt)
+      if (sim.events.length > eventsBefore) {
+        const hasPocket = sim.events.slice(eventsBefore).some((ev) => ev.type === 'pocket')
+        if (hasPocket) sound.pocket()
+        else sound.click()
+      }
       if (wasActive && !sim.shotActive && shotFiredRef.current) {
         shotFiredRef.current = false
         const pocketedIds = sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId)
@@ -308,7 +389,7 @@ export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }
       canvas.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKey)
     }
-  }, [sim, controlMode, onShotResolved])
+  }, [sim, controlMode, onShotResolved, onCuePlaced, sound])
 
   return (
     <canvas

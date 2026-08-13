@@ -1,4 +1,38 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
-body { background: #1a1d24; color: #e8e8e8; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
-.app { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
-.app { flex-direction: column; gap: 12px; }
+body { background: #14161c; color: #e8e8e8; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+.app { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
+
+/* 菜单 */
+.menu { width: 420px; background: #1e222b; border: 1px solid #2c3240; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 18px; }
+.menu h1 { text-align: center; font-size: 26px; }
+.menu-sub { text-align: center; color: #8b93a3; font-size: 13px; margin-top: -10px; }
+.menu-group label { display: block; color: #8b93a3; font-size: 13px; margin-bottom: 8px; }
+.menu-row { display: flex; gap: 8px; }
+.menu-row button { flex: 1; padding: 9px 0; background: #262c38; border: 1px solid #39404f; border-radius: 8px; color: #cfd4de; cursor: pointer; font-size: 14px; }
+.menu-row button:hover { border-color: #5b6478; }
+.menu-row button.active { background: #2d5fd0; border-color: #2d5fd0; color: #fff; }
+.start-btn { margin-top: 6px; padding: 12px 0; background: #2e9e3f; border: none; border-radius: 8px; color: #fff; font-size: 16px; cursor: pointer; }
+.start-btn:hover { background: #36b54a; }
+.menu-hint { color: #6b7280; font-size: 12px; line-height: 1.6; }
+
+/* HUD */
+.hud { width: 980px; max-width: 96vw; display: flex; align-items: center; gap: 12px; position: relative; }
+.hud-btn { padding: 6px 14px; background: #262c38; border: 1px solid #39404f; border-radius: 6px; color: #cfd4de; cursor: pointer; }
+.players { flex: 1; display: flex; align-items: center; justify-content: center; gap: 14px; }
+.player-box { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: #1e222b; border: 1px solid #2c3240; border-radius: 8px; }
+.player-box.active { border-color: #2d5fd0; background: #20283a; }
+.player-name { font-weight: 600; }
+.player-group { color: #8b93a3; font-size: 12px; }
+.player-balls { display: flex; gap: 3px; }
+.ball-dot { width: 9px; height: 9px; border-radius: 50%; background: #d64545; display: inline-block; }
+.ball-dot.stripe { background: #fff; border: 2px solid #d64545; }
+.vs { color: #5b6478; font-weight: 700; }
+.message { position: absolute; left: 50%; transform: translateX(-50%); bottom: -30px; color: #ffd24a; font-size: 14px; white-space: nowrap; }
+
+/* 结算 */
+.game-over-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.game-over-box { background: #1e222b; border: 1px solid #39404f; border-radius: 14px; padding: 32px 44px; text-align: center; display: flex; flex-direction: column; gap: 14px; }
+.game-over-box h2 { font-size: 22px; }
+.game-over-box p { color: #8b93a3; }
+.game-over-box button { padding: 10px 0; border-radius: 8px; border: 1px solid #39404f; background: #262c38; color: #cfd4de; cursor: pointer; font-size: 14px; }
+.game-over-box button:first-of-type { background: #2e9e3f; border: none; color: #fff; }
