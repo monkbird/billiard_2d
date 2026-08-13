@@ -528,4 +528,5 @@ body {
 .online-status.connected .online-dot { background: #4caf50; }
 .online-status.reconnecting .online-dot, .online-status.waiting .online-dot { background: #f0c060; animation: blink 1s infinite; }
 .online-status.closed .online-dot { background: #e05a5a; }
+.online-status.error .online-dot { background: #e05a5a; }
 @keyframes blink { 50% { opacity: 0.3; } }

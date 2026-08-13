@@ -1,19 +1,25 @@
 import { countRemaining } from '../game/rules/eightball'
 import type { GameState } from '../game/rules/eightball'
 import type { Settings } from './Menu'
+import OnlineStatus from './OnlineStatus'
+import type { NetStatus } from '../game/net/netConn'
 
 const GROUP_LABEL: Record<string, string> = { solid: '全色', stripe: '花色', eight: '8号' }
 
-export default function HUD({ gameState, settings, onRestart, onMenu, onStats }: {
+export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onlineStatus, isHost }: {
   gameState: GameState
   settings: Settings
   onRestart: () => void
   onMenu: () => void
   onStats: () => void
+  onlineStatus?: { status: NetStatus; roomCode: string; peerLeft: boolean }
+  isHost?: boolean
 }) {
   const isAI = settings.mode === 'ai'
   const p1Label = '玩家 1'
-  const p2Label = isAI ? `AI（${settings.difficulty === 'easy' ? '简单' : settings.difficulty === 'medium' ? '中等' : '困难'}）` : '玩家 2'
+  const p2Label = isAI
+    ? `AI（${settings.difficulty === 'easy' ? '简单' : settings.difficulty === 'medium' ? '中等' : '困难'}）`
+    : onlineStatus ? '对方' : '玩家 2'
 
   const playerBox = (i: 0 | 1, label: string) => {
     const active = gameState.currentPlayer === i && gameState.phase !== 'game-over'
@@ -36,6 +42,13 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats }:
     <div className="hud">
       <div className="hud-bar">
         <button className="hud-btn" onClick={onMenu}>菜单</button>
+        {onlineStatus && (
+          <OnlineStatus
+            status={onlineStatus.status}
+            roomCode={onlineStatus.roomCode}
+            peerLeft={onlineStatus.peerLeft}
+          />
+        )}
         <div className="players">
           {playerBox(0, p1Label)}
           <span className="vs">VS</span>
@@ -44,7 +57,11 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats }:
         <button className="hud-btn" onClick={onStats}>成就</button>
         <button className="hud-btn" onClick={onRestart}>重开</button>
       </div>
-      <div className="message">{gameState.message}</div>
+      <div className="message">
+        {onlineStatus && gameState.currentPlayer === (isHost ? 1 : 0) && gameState.phase !== 'game-over'
+          ? '等待对方击球…'
+          : gameState.message}
+      </div>
       {gameState.phase === 'game-over' && (
         <div className="game-over-overlay">
           <div className="game-over-box">
