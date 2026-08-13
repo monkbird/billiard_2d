@@ -1,0 +1,137 @@
+// 客户端网络层：WebSocket 封装（连接/心跳由服务器兜底、guest 断线自动退避重连、对局层消息收发）
+import { decodeServer, decodePeer, encode } from './protocol'
+import type { ClientMsg, PeerMsg } from './protocol'
+import type { Ball } from '../types'
+import type { GameState } from '../rules/eightball'
+
+export interface SocketLike {
+  send(d: string): void
+  close(): void
+  onopen: (() => void) | null
+  onmessage: ((e: { data: string }) => void) | null
+  onclose: (() => void) | null
+  onerror: (() => void) | null
+}
+
+export type NetStatus = 'connecting' | 'waiting' | 'connected' | 'reconnecting' | 'closed' | 'error'
+
+export interface NetConnEvents {
+  onState(s: { balls: Ball[]; gameState: GameState }): void
+  onPeer(m: PeerMsg): void
+  onPeerLeft(): void
+  onRoomClosed(): void
+  onStatus(s: NetStatus): void
+}
+
+export class NetConn {
+  private socket: SocketLike | null = null
+  private stopped = false
+  private retries = 0
+  private status: NetStatus = 'connecting'
+  private readonly url: string
+  private readonly role: 'host' | 'guest'
+  private readonly room: string
+  private readonly token?: string
+  private readonly createSocket: (url: string) => SocketLike
+  private readonly retryBaseMs: number
+  private readonly maxRetries: number
+  private roomCreated = ''
+
+  constructor(opts: {
+    url: string
+    role: 'host' | 'guest'
+    room: string
+    token?: string
+    createSocket?: (url: string) => SocketLike
+    retryBaseMs?: number
+    maxRetries?: number
+  }) {
+    this.url = opts.url
+    this.role = opts.role
+    this.room = opts.room
+    this.token = opts.token
+    this.createSocket = opts.createSocket ?? ((u) => new WebSocket(u) as unknown as SocketLike)
+    this.retryBaseMs = opts.retryBaseMs ?? 1000
+    this.maxRetries = opts.maxRetries ?? 10
+  }
+
+  get roomCode(): string { return this.roomCreated || this.room }
+
+  start(): void {
+    this.stopped = false
+    this.retries = 0
+    this.openSocket()
+  }
+
+  stop(): void {
+    this.stopped = true
+    this.socket?.close()
+    this.socket = null
+  }
+
+  sendPeer(m: PeerMsg): void {
+    const msg: ClientMsg = { type: 'relay', room: this.roomCode, payload: m }
+    this.socket?.send(encode(msg))
+  }
+
+  private setStatus(s: NetStatus): void {
+    if (this.status !== s) { this.status = s; this.events.onStatus?.(s) }
+  }
+
+  private events: NetConnEvents = {
+    onState: () => {}, onPeer: () => {}, onPeerLeft: () => {}, onRoomClosed: () => {}, onStatus: () => {}
+  }
+  on(e: Partial<NetConnEvents>): void { Object.assign(this.events, e) }
+
+  private openSocket(): void {
+    if (this.stopped) return
+    this.setStatus(this.retries > 0 ? 'reconnecting' : this.role === 'host' ? 'waiting' : 'connecting')
+    const sock = this.createSocket(this.url)
+    this.socket = sock
+    sock.onopen = () => {
+      this.retries = 0
+      this.setStatus('connected')
+      const msg: ClientMsg = this.role === 'host' ? { type: 'create-room' } : { type: 'join-room', room: this.room, token: this.token }
+      sock.send(encode(msg))
+    }
+    sock.onmessage = (e) => this.handleMessage(e.data)
+    sock.onclose = () => {
+      if (this.stopped) return
+      if (this.role === 'guest' && this.retries < this.maxRetries) {
+        this.retries++
+        const delay = this.retryBaseMs * Math.pow(2, this.retries - 1)
+        setTimeout(() => this.openSocket(), delay)
+      } else {
+        this.setStatus('closed')
+        this.events.onRoomClosed()
+      }
+    }
+    sock.onerror = () => { /* onclose 会随后触发 */ }
+  }
+
+  private handleMessage(raw: string): void {
+    const server = decodeServer(raw)
+    if (!server) { console.warn('[net] 忽略非法消息:', raw); return }
+    switch (server.type) {
+      case 'room-created':
+        this.roomCreated = server.room
+        this.setStatus('connected')
+        this.sendPeer({ type: 'hello', role: this.role })
+        break
+      case 'room-joined':
+        this.setStatus('connected')
+        this.sendPeer({ type: 'hello', role: this.role })
+        break
+      case 'peer': {
+        const m = decodePeer(JSON.stringify(server.payload))
+        if (!m) break
+        if (m.type === 'state') this.events.onState(m)
+        else this.events.onPeer(m)
+        break
+      }
+      case 'peer-left': this.events.onPeerLeft(); break
+      case 'room-closed': this.setStatus('closed'); this.events.onRoomClosed(); break
+      default: break
+    }
+  }
+}
