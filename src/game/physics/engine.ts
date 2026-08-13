@@ -2,7 +2,7 @@ import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT
 } from './constants'
-import { closestPointOnSegment, vAdd, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
+import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import type { Vec2 } from './vec'
 import type { Ball } from '../types'
 import type { Rail, TableGeom } from '../table'
@@ -47,13 +47,37 @@ export function isSettled(sim: Simulation): boolean {
   return sim.balls.every((b) => !b.inPlay || vLen(b.vel) < MIN_STOP_SPEED)
 }
 
+// 空闲判定：全静止且无重叠。重叠的静止球仍需位置修正（物理分离），不属空闲——
+// 否则 createSimulation 产物的重叠球永远无法被分离
+function isIdle(sim: Simulation): boolean {
+  if (!isSettled(sim)) return false
+  const { balls } = sim
+  for (let i = 0; i < balls.length; i++) {
+    const a = balls[i]
+    if (!a.inPlay) continue
+    for (let j = i + 1; j < balls.length; j++) {
+      const b = balls[j]
+      if (!b.inPlay) continue
+      if (vDist(a.pos, b.pos) < a.radius + b.radius - 0.5) return false
+    }
+  }
+  return true
+}
+
 export function stepSimulation(sim: Simulation, dt: number): void {
   if (!sim.shotActive) return
+  // 空闲自停：createSimulation 默认 shotActive=true，而摆好的球全静止——首帧即标记结束，
+  // 使 GameCanvas 每帧都有机会处理空闲 sim，App 层无需再手动复位 shotActive
+  if (isIdle(sim)) {
+    sim.balls.forEach((b) => { b.vel = { x: 0, y: 0 } })
+    sim.shotActive = false
+    return
+  }
   const steps = Math.max(1, Math.ceil(dt / SUBSTEP_DT))
   const h = dt / steps
   for (let s = 0; s < steps; s++) {
     substep(sim, h)
-    if (isSettled(sim)) {
+    if (isIdle(sim)) {
       sim.balls.forEach((b) => { b.vel = { x: 0, y: 0 } })
       sim.shotActive = false
       return
@@ -114,17 +138,28 @@ function substep(sim: Simulation, h: number): void {
       }
     }
   }
-  // 4. 袋口
+  // 4. 袋口（捕获半径含球半径：捕获圆在库壁外（中心外扩 16、半径 30），
+  //    而球心被钳制在库壁内侧——只有捕获圆延伸进界内一个球半径，进球才能被捕捉）
   for (const b of balls) {
     if (!b.inPlay) continue
     for (const p of table.pockets) {
-      if (vDist(b.pos, p.pos) < p.radius) {
+      if (vDist(b.pos, p.pos) < p.radius + table.ballRadius) {
         b.inPlay = false
         b.vel = { x: 0, y: 0 }
         sim.events.push({ type: 'pocket', ballId: b.id })
         break
       }
     }
+  }
+  // 4.5 位置钳制：球心不得越过库壁内侧（防角袋库壁端点与袋口捕获圆之间的缝隙逃逸）
+  const minX = table.bounds.x + table.ballRadius
+  const maxX = table.bounds.x + table.bounds.w - table.ballRadius
+  const minY = table.bounds.y + table.ballRadius
+  const maxY = table.bounds.y + table.bounds.h - table.ballRadius
+  for (const b of balls) {
+    if (!b.inPlay) continue
+    b.pos.x = vClamp(b.pos.x, minX, maxX)
+    b.pos.y = vClamp(b.pos.y, minY, maxY)
   }
   // 5. 摩擦
   for (const b of balls) {
@@ -147,6 +182,10 @@ export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'b
   if (pos.x < R || pos.x > table.bounds.x + table.bounds.w - R) return false
   if (pos.y < R || pos.y > table.bounds.y + table.bounds.h - R) return false
   if (constraint === 'behind-head-string' && pos.y < table.headString) return false
+  // 袋口捕获区（与 substep 捕获半径一致）：摆进袋口捕获圆内的球下一帧即被捕获
+  for (const p of table.pockets) {
+    if (vDist(pos, p.pos) < p.radius + R) return false
+  }
   for (const b of balls) {
     if (!b.inPlay || b.id === 0) continue
     if (vDist(b.pos, pos) < b.radius + R) return false

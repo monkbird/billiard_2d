@@ -223,7 +223,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     shoot(sim, aim.dir, aim.power)
     aimRef.current = null
     predRef.current = null
-    // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真即标记待结算。
+    // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真且非静止即标记待结算。
     // 这样 App 层直接调 sim.shoot（AI 击球）同样能触发停稳回调。
   }
 
@@ -353,12 +353,15 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       last = now
       const wasActive = sim.shotActive
       // shotActive 的 false→true 跳变只可能发生在帧间隙（事件处理器/AI setTimeout 中调用 shoot），
-      // 逐帧比对 wasActive 永远看不到该跳变；改为“shotActive 为真即标记待结算”，
-      // 否则 onShotResolved 永不触发、回合永不流转
-      if (sim.shotActive && !shotFiredRef.current) shotFiredRef.current = true
+      // 逐帧比对 wasActive 永远看不到该跳变；改为“shotActive 为真且非静止即标记待结算”，
+      // 否则 onShotResolved 永不触发、回合永不流转。
+      // 挂载时新建的空闲 sim（全静止）由引擎首帧自停：不标记待结算，
+      // 否则开局空结算（firstContactId=null、无进球）会被误判为开球犯规
+      if (sim.shotActive && !isSettled(sim) && !shotFiredRef.current) shotFiredRef.current = true
       // 音效：对比帧内 events 增量，含进袋事件播 pocket，否则播撞击
       const eventsBefore = sim.events.length
-      if (!isSettled(sim)) stepSimulation(sim, dt)
+      // 每帧都交给 stepSimulation：空闲 sim 由其内部空闲自停处理（首帧即停）
+      if (sim.shotActive) stepSimulation(sim, dt)
       if (sim.events.length > eventsBefore) {
         const hasPocket = sim.events.slice(eventsBefore).some((ev) => ev.type === 'pocket')
         if (hasPocket) sound.pocket()

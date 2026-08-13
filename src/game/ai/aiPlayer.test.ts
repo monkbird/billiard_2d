@@ -30,6 +30,20 @@ describe('findPotCandidates 直球', () => {
   })
 })
 
+describe('findPotCandidates 8 号球（己方清完后）', () => {
+  it('仅剩白球与 8 号时以 eight 组找到进袋候选（8 号对准右中袋）', () => {
+    // 己方 7 球全清零后 App 层传 'eight'：目标过滤必须找到 8 号，
+    // 否则 AI 永远打安全球、对局永不结束
+    const balls = [ball(0, 600, 225), ball(8, 750, 225)]
+    const cands = findPotCandidates({ x: 600, y: 225 }, balls, table, 'eight')
+    expect(cands.length).toBeGreaterThan(0)
+    const best = cands[0]
+    expect(best.ballId).toBe(8)
+    expect(best.aimDir.x).toBeCloseTo(1, 3)
+    expect(best.aimDir.y).toBeCloseTo(0, 3)
+  })
+})
+
 describe('findPotCandidates 库壁反弹（hard）', () => {
   it('allowBank 时直球被挡仍能通过反弹找到候选', () => {
     const balls = [...straightLineBalls, ball(9, 830, 225)]

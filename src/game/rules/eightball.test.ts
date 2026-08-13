@@ -79,6 +79,14 @@ describe('8 号球胜负', () => {
     expect(s.winner).toBe(1)
   })
 
+  it('非犯规未清完打进 8 号（先合法碰己方球）→ 判负', () => {
+    // first=2 合法（己方 solid），无犯规；但 8 号与 2 号同进、己方未清完 → 非犯规路径判负
+    const mid: GameState = { ...midState(), pocketed: [1, 2] }
+    const s = applyShot(mid, shot({ firstContactId: 2, pocketedIds: [2, 8] }))
+    expect(s.phase).toBe('game-over')
+    expect(s.winner).toBe(1)
+  })
+
   it('清完己方后打进 8 号 → 获胜', () => {
     const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
     const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))

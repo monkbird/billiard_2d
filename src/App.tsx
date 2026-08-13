@@ -6,7 +6,7 @@ import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
 import { createTable, rackBalls } from './game/table'
-import { applyShot, confirmCuePlaced, createGame } from './game/rules/eightball'
+import { applyShot, confirmCuePlaced, countRemaining, createGame } from './game/rules/eightball'
 import type { GameState, ShotOutcome } from './game/rules/eightball'
 import { chooseAIShot } from './game/ai/aiPlayer'
 
@@ -26,9 +26,7 @@ export default function App() {
 
   const resetGame = useCallback(() => {
     simRef.current = createSimulation(rackBalls(table), table)
-    // createSimulation 默认 shotActive=true，而摆好的球全静止：若不复位，loop 里
-    // isSettled 恒真 → stepSimulation 永不执行 → shotActive 永不复位 → 输入被永久屏蔽
-    simRef.current.shotActive = false
+    // 新 sim 的 shotActive=true 由引擎空闲自停处理（GameCanvas 首帧即停），无需手动复位
     setGameState(createGame(settings.mode))
   }, [settings.mode])
 
@@ -36,7 +34,6 @@ export default function App() {
     setSettings(s)
     setGameState(createGame(s.mode))
     simRef.current = createSimulation(rackBalls(table), table)
-    simRef.current.shotActive = false // 同上：新 sim 必须复位 shotActive，否则开局即锁死输入
     setScreen('game')
   }
 
@@ -56,7 +53,6 @@ export default function App() {
   useEffect(() => {
     if (gameState.needsRerack) {
       simRef.current = createSimulation(rackBalls(table), table)
-      simRef.current.shotActive = false // 同上：重摆后的新 sim 同样需要复位
       setGameState((s) => ({ ...s, needsRerack: false, message: '重摆完成，请重新开球' }))
     }
   }, [gameState.needsRerack])
@@ -71,7 +67,9 @@ export default function App() {
     const sim = simRef.current
     if (sim.shotActive) return
     const cue = sim.balls[0]
-    const group = gameState.groups[1] ?? 'solid'
+    // 己方 7 球清完后改为瞄准 8 号：否则目标过滤（ballGroup(b.id) === group）找不到任何球，
+    // AI 永远打安全球、对局永不结束
+    const group = countRemaining(gameState, 1) === 0 ? 'eight' : gameState.groups[1] ?? 'solid'
     const timer = window.setTimeout(() => {
       // 防御性 re-check：思考窗口内若玩家已抢先击球（shotActive 为真）或对局已结束，
       // 放弃本次出杆，避免与玩家击球双击导致 events 被清空、进袋记录丢失

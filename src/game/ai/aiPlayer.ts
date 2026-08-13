@@ -2,7 +2,7 @@ import { ballGroup } from '../types'
 import type { Ball, BallGroup } from '../types'
 import type { Pocket, Rail, TableGeom } from '../table'
 import { FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED } from '../physics/constants'
-import { vAdd, vDist, vDot, vNorm, vRotate, vScale, vSub } from '../physics/vec'
+import { vAdd, vClamp, vDist, vDot, vNorm, vRotate, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 import { rayBallHit } from '../prediction/trajectory'
 
@@ -46,7 +46,8 @@ export function requiredPower(dist: number, cutAngle: number): number {
 export function mirrorPoint(p: Vec2, rail: Rail): Vec2 {
   const ab = vSub(rail.b, rail.a)
   const len2 = vDot(ab, ab)
-  const t = vDot(vSub(p, rail.a), ab) / len2
+  // t 钳制到 [0,1]：镜像点落在 rail 线段内，避免投影到延长线上产生桌外瞄准点
+  const t = vClamp(vDot(vSub(p, rail.a), ab) / len2, 0, 1)
   const proj = vAdd(rail.a, vScale(ab, t))
   return vSub(vScale(proj, 2), p)
 }
