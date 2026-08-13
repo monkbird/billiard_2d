@@ -8,8 +8,8 @@ const check = (name, ok, extra = '') => {
 }
 
 const browser = await chromium.launch()
-// 纵向球桌画布 980 高，viewport 需足够高保证 CSS 1:1（否则逻辑坐标换算失效）
-const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } })
+// 横向球桌画布 980 宽，viewport 需足够宽保证 CSS 1:1（否则逻辑坐标换算失效）
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
@@ -35,23 +35,23 @@ check('开球提示消息', msg?.includes('开球') === true, msg ?? 'null')
 // 3. 画布渲染
 const canvas = page.locator('canvas')
 const box = await canvas.boundingBox()
-check('canvas 尺寸', box !== null && box.height > 900, box ? `h=${Math.round(box.height)}` : 'null')
+check('canvas 尺寸', box !== null && box.width > 900, box ? `w=${Math.round(box.width)}` : 'null')
 
-// 纵向球桌：白球 headSpot(225, 675)（下方开球端），球堆 footSpot(225, 225)（上方）
+// 横向球桌：白球 headSpot(225, 225)（左侧开球端），球堆 footSpot(675, 225)（右侧）
 const cx = box.x + 40 + 225
-const cy = box.y + 40 + 675
+const cy = box.y + 40 + 225
 
-// 4. 开球摆放（break 阶段第一次抓球为摆放；拖到更深处开球线后）
+// 4. 开球摆放（break 阶段第一次抓球为摆放；拖到开球线左侧）
 await page.mouse.move(cx, cy)
 await page.mouse.down()
-await page.mouse.move(cx + 20, cy + 20, { steps: 4 })
+await page.mouse.move(cx - 20, cy + 20, { steps: 4 })
 await page.mouse.up()
 await page.waitForTimeout(200)
 
-// 5. 拖拽击球（摆放完成后第二次抓球转为瞄准；向后拉杆 → 白球朝上方球堆出杆）
-await page.mouse.move(cx + 20, cy + 20)
+// 5. 拖拽击球（摆放完成后第二次抓球转为瞄准；向后拉杆 → 白球朝右侧球堆出杆）
+await page.mouse.move(cx - 20, cy + 20)
 await page.mouse.down()
-await page.mouse.move(cx + 20, cy + 20 + 90, { steps: 8 })
+await page.mouse.move(cx - 20 - 90, cy + 20, { steps: 8 })
 await page.mouse.up()
 
 // 6. 等待停稳，检测 HUD 回合切换（轮询以尽早捕捉消息变化，为 AI 思考窗口检查留出时间）
@@ -122,10 +122,10 @@ if (msgAI.includes('自由球')) {
     await page.waitForTimeout(400)
     const msgPlaced = await page.locator('.message').textContent()
     check('自由球摆放成功（confirmCuePlaced 生效）', msgPlaced.includes('玩家1击球'), `"${msgAI}" → "${msgPlaced}"`)
-    // 摆放后击球（从摆放点向后拉杆）
+    // 摆放后击球（从摆放点向左拉杆 → 白球朝右打）
     await page.mouse.move(tx, ty)
     await page.mouse.down()
-    await page.mouse.move(tx, ty - 80, { steps: 6 })
+    await page.mouse.move(tx - 80, ty, { steps: 6 })
     await page.mouse.up()
     await page.waitForTimeout(5000)
     const msgFree = await page.locator('.message').textContent()

@@ -181,7 +181,8 @@ export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'b
   const R = table.ballRadius
   if (pos.x < R || pos.x > table.bounds.x + table.bounds.w - R) return false
   if (pos.y < R || pos.y > table.bounds.y + table.bounds.h - R) return false
-  if (constraint === 'behind-head-string' && pos.y < table.headString) return false
+  // 开球端在左侧：开球线后的合法摆放区为 x <= headString
+  if (constraint === 'behind-head-string' && pos.x > table.headString) return false
   // 袋口捕获区（与 substep 捕获半径一致）：摆进袋口捕获圆内的球下一帧即被捕获
   for (const p of table.pockets) {
     if (vDist(pos, p.pos) < p.radius + R) return false

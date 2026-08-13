@@ -10,9 +10,9 @@ describe('createTable', () => {
   it('尺寸与袋口', () => {
     expect(table.bounds).toEqual({ x: 0, y: 0, w: TABLE_W, h: TABLE_H })
     expect(table.pockets).toHaveLength(6)
-    // 左右中袋在长边中点
-    expect(table.pockets.some((p) => Math.abs(p.pos.x + 16) < 1 && Math.abs(p.pos.y - TABLE_H / 2) < 1)).toBe(true)
-    expect(table.pockets.some((p) => Math.abs(p.pos.x - (TABLE_W + 16)) < 1 && Math.abs(p.pos.y - TABLE_H / 2) < 1)).toBe(true)
+    // 上下中袋在长边中点
+    expect(table.pockets.some((p) => Math.abs(p.pos.y + 16) < 1 && Math.abs(p.pos.x - TABLE_W / 2) < 1)).toBe(true)
+    expect(table.pockets.some((p) => Math.abs(p.pos.y - (TABLE_H + 16)) < 1 && Math.abs(p.pos.x - TABLE_W / 2) < 1)).toBe(true)
   })
 
   it('库壁共 6 段且全部落在边界上', () => {
@@ -24,10 +24,10 @@ describe('createTable', () => {
   })
 
   it('开球点与开球线', () => {
-    // 球桌纵向：球堆在上方（footSpot），开球端在下方（headSpot/headString）
-    expect(table.footSpot).toEqual({ x: TABLE_W / 2, y: TABLE_H / 4 })
-    expect(table.headSpot).toEqual({ x: TABLE_W / 2, y: (3 * TABLE_H) / 4 })
-    expect(table.headString).toBe((3 * TABLE_H) / 4)
+    // 球桌横向：球堆在右侧（footSpot），开球端在左侧（headSpot/headString）
+    expect(table.footSpot).toEqual({ x: (3 * TABLE_W) / 4, y: TABLE_H / 2 })
+    expect(table.headSpot).toEqual({ x: TABLE_W / 4, y: TABLE_H / 2 })
+    expect(table.headString).toBe(TABLE_W / 4)
   })
 })
 
@@ -46,8 +46,9 @@ describe('rackBalls', () => {
     expect(one.pos.y).toBeCloseTo(table.footSpot.y, 6)
     const eight = balls.find((b) => b.id === 8)!
     const dy = (BALL_RADIUS * 2 + 0.2) * Math.sin(Math.PI / 3)
-    expect(eight.pos.x).toBeCloseTo(table.footSpot.x, 6)
-    expect(eight.pos.y).toBeCloseTo(table.footSpot.y + 2 * dy, 6)
+    // 球堆向左延伸：8 号在第三排、y 居中
+    expect(eight.pos.x).toBeCloseTo(table.footSpot.x - 2 * dy, 6)
+    expect(eight.pos.y).toBeCloseTo(table.footSpot.y, 6)
   })
 
   it('球两两不重叠且不越界', () => {

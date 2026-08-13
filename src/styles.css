@@ -16,7 +16,7 @@ body { background: #14161c; color: #e8e8e8; font-family: 'Segoe UI', 'Microsoft 
 .menu-hint { color: #6b7280; font-size: 12px; line-height: 1.6; }
 
 /* HUD */
-.hud { width: 530px; max-width: 96vw; display: flex; align-items: center; gap: 12px; position: relative; }
+.hud { width: 980px; max-width: 96vw; display: flex; align-items: center; gap: 12px; position: relative; }
 .hud-btn { padding: 6px 14px; background: #262c38; border: 1px solid #39404f; border-radius: 6px; color: #cfd4de; cursor: pointer; }
 .players { flex: 1; display: flex; align-items: center; justify-content: center; gap: 14px; }
 .player-box { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: #1e222b; border: 1px solid #2c3240; border-radius: 8px; }

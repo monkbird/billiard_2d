@@ -47,12 +47,12 @@ describe('predictShot 正碰', () => {
   })
 
   it('瞄准袋口且无球可撞时 aimEnd 保持有限', () => {
-    // 白球正对右中袋开口（中袋在左右长边中点 y=450），offset rails 无交点
-    const pred = predictShot({ x: 200, y: 450 }, [], table, { x: 1, y: 0 }, 1)
+    // 白球正对顶中袋开口（中袋在上下长边中点 x=450），offset rails 无交点
+    const pred = predictShot({ x: 450, y: 200 }, [], table, { x: 0, y: -1 }, 1)
     expect(Number.isFinite(pred.aimEnd.x)).toBe(true)
     expect(Number.isFinite(pred.aimEnd.y)).toBe(true)
-    // 袋口捕获圆（radius*0.9）交点：x ≈ 466 - 26*0.9 = 442.6，容差 3
-    expect(Math.abs(pred.aimEnd.x - (TABLE_W + 16 - SIDE_POCKET_R * 0.9))).toBeLessThan(3)
+    // 袋口捕获圆（radius*0.9）交点：y ≈ -16 + 26*0.9 = 7.4，容差 3
+    expect(Math.abs(pred.aimEnd.y - (SIDE_POCKET_R * 0.9 - 16))).toBeLessThan(3)
   })
 
   it('切角 45°：白球偏转方向垂直于球心连线', () => {
@@ -75,14 +75,14 @@ describe('predictShot 正碰', () => {
 
 describe('predictShot 进袋预测', () => {
   it('目标球对准角袋时标记袋口', () => {
-    // 右下角袋心 (466, 916)，目标球 (408, 858)，白球在球心连线延长线上正碰
-    const n = vNorm({ x: 466 - 408, y: 916 - 858 })
-    const cue = { x: 408 - n.x * 2 * BALL_RADIUS, y: 858 - n.y * 2 * BALL_RADIUS }
-    const pred = predictShot(cue, [ball(1, 408, 858)], table, n, 0.8)
+    // 右下角袋心 (916, 466)，目标球 (858, 408)，白球在球心连线延长线上正碰
+    const n = vNorm({ x: 916 - 858, y: 466 - 408 })
+    const cue = { x: 858 - n.x * 2 * BALL_RADIUS, y: 408 - n.y * 2 * BALL_RADIUS }
+    const pred = predictShot(cue, [ball(1, 858, 408)], table, n, 0.8)
     expect(pred.targetPocket).not.toBeNull()
     // 轨迹终点靠近袋心
     const last = pred.targetPath[pred.targetPath.length - 1]
-    const distToPocket = Math.hypot(last.x - 466, last.y - 916)
+    const distToPocket = Math.hypot(last.x - 916, last.y - 466)
     expect(distToPocket).toBeLessThan(40)
   })
 })
@@ -111,7 +111,7 @@ describe('tracePath 角袋开口盲区', () => {
   })
 
   it('贴右库壁球正打向上：同样截断在顶库壁', () => {
-    const pred = predictShot({ x: 424, y: 400 }, [ball(1, 424, 180)], table, { x: 0, y: -1 }, 0.7)
+    const pred = predictShot({ x: 874, y: 400 }, [ball(1, 874, 180)], table, { x: 0, y: -1 }, 0.7)
     const last = pred.targetPath[pred.targetPath.length - 1]
     expect(last.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
     expect(last.y).toBeCloseTo(BALL_RADIUS, 1)
