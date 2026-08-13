@@ -1,7 +1,7 @@
 import { ballGroup } from '../types'
 import type { BallGroup } from '../types'
 
-export type GameMode = 'pvp' | 'ai'
+export type GameMode = 'pvp' | 'ai' | 'online'
 export type Phase = 'break' | 'play' | 'free-ball' | 'game-over'
 
 export interface ShotOutcome {
