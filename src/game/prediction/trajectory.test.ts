@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
 import { createTable } from '../table'
-import { BALL_RADIUS, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, SIDE_POCKET_R, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
 import { vDot, vNorm } from '../physics/vec'
 
@@ -44,6 +44,15 @@ describe('predictShot 正碰', () => {
     expect(pred.hitBallId).toBeNull()
     expect(pred.aimEnd.x).toBeCloseTo(TABLE_W - BALL_RADIUS, 1)
     expect(pred.targetPath).toHaveLength(0)
+  })
+
+  it('瞄准袋口且无球可撞时 aimEnd 保持有限', () => {
+    // 白球正对右中袋开口（库壁开口 y∈(221,249)），offset rails 无交点
+    const pred = predictShot({ x: 450, y: 225 }, [], table, { x: 1, y: 0 }, 1)
+    expect(Number.isFinite(pred.aimEnd.x)).toBe(true)
+    expect(Number.isFinite(pred.aimEnd.y)).toBe(true)
+    // 袋口捕获圆（radius*0.9）交点：x ≈ 916 - 26*0.9 = 892.6，容差 3
+    expect(Math.abs(pred.aimEnd.x - (916 - SIDE_POCKET_R * 0.9))).toBeLessThan(3)
   })
 
   it('切角 45°：白球偏转方向垂直于球心连线', () => {

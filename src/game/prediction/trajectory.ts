@@ -142,13 +142,19 @@ export function predictShot(
   }
   const hit = firstCollisionBall(cuePos, d, balls, table.ballRadius)
   if (!hit) {
-    // 无碰撞球：瞄准线画到最近库壁
-    let tRail = Infinity
+    // 无碰撞球：瞄准线画到最近库壁，正对袋口开口时被袋口捕获圆（radius*0.9）截断
+    let tEnd = Infinity
     for (const rail of offsetRails(table)) {
       const t = raySegmentIntersect(cuePos, d, rail.a, rail.b)
-      if (t !== null && t < tRail) tRail = t
+      if (t !== null && t < tEnd) tEnd = t
     }
-    result.aimEnd = vAdd(cuePos, vScale(d, tRail))
+    for (const p of table.pockets) {
+      const t = rayCircleHit(cuePos, d, p.pos, p.radius * 0.9)
+      if (t !== null && t < tEnd) tEnd = t
+    }
+    // 兜底：射线既无袋口也无库壁交点（理论不可能），clamp 到球桌对角线长度量级
+    if (!Number.isFinite(tEnd)) tEnd = 1000
+    result.aimEnd = vAdd(cuePos, vScale(d, tEnd))
     return result
   }
   result.hitBallId = hit.ballId
