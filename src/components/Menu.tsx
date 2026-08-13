@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Difficulty } from '../game/ai/aiPlayer'
 
 export interface Settings {
-  mode: 'pvp' | 'ai'
+  mode: 'pvp' | 'ai' | 'online'
   difficulty: Difficulty
   control: 'drag' | 'point'
   sound: boolean
@@ -13,7 +13,7 @@ const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等
 export default function Menu({ onStart, onStats, onOnline }: {
   onStart: (s: Settings) => void
   onStats: () => void
-  onOnline?: () => void
+  onOnline: () => void
 }) {
   const [mode, setMode] = useState<'pvp' | 'ai'>('ai')
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')

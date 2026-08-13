@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import GameCanvas from './components/GameCanvas'
 import HUD from './components/HUD'
 import Menu from './components/Menu'
+import OnlineMenu from './components/OnlineMenu'
 import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
@@ -14,8 +15,15 @@ import type { Difficulty } from './game/ai/aiPlayer'
 import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './game/stats/match'
 import type { MatchStats } from './game/stats/match'
 import { applyRecord, loadStats, saveStats } from './game/stats/storage'
+import { NetConn } from './game/net/netConn'
+import type { NetStatus } from './game/net/netConn'
+import type { PeerMsg } from './game/net/protocol'
+import type { Vec2 } from './game/physics/vec'
 
 const table = createTable()
+
+// 联机 WebSocket 地址：开发时 location.hostname 为 localhost/局域网 IP；生产部署由用户改端口
+const WS_URL = `ws://${location.hostname}:3001`
 
 // AI 思考时间按难度递增：简单少想（易失误）、困难多想（走位/防守搜索量大，决策更准）
 const AI_THINK_MS: Record<Difficulty, number> = { easy: 600, medium: 900, hard: 1400 }
@@ -25,6 +33,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>({ mode: 'ai', difficulty: 'medium', control: 'drag', sound: true })
   const [gameState, setGameState] = useState<GameState>(() => createGame('ai'))
   const [statsOpen, setStatsOpen] = useState(false)
+  const [online, setOnline] = useState<{ net: NetConn; role: 'host' | 'guest'; status: NetStatus; peerLeft: boolean } | null>(null)
+  const [onlineMenuOpen, setOnlineMenuOpen] = useState(false)
   // 初始 sim 仅占位：挂载时 screen='menu' 不会渲染到画布，startGame 时会重建
   const simRef = useRef(createSimulation(rackBalls(table), table))
   const soundRef = useRef(new SoundFX())
@@ -36,6 +46,11 @@ export default function App() {
   useEffect(() => {
     gameStateRef.current = gameState
   }, [gameState])
+  // online 最新值同步 ref：onShotResolved（空依赖）与 handlePeerMsg 均需读取最新 online
+  const onlineRef = useRef(online)
+  useEffect(() => {
+    onlineRef.current = online
+  }, [online])
 
   useEffect(() => {
     soundRef.current.enabled = settings.sound
@@ -58,6 +73,60 @@ export default function App() {
     setScreen('game')
   }
 
+  // 对局层消息：host 权威（远端击球输入直接驱动本地物理 + 广播 state），guest 乐观（本地直接执行）
+  const handlePeerMsg = useCallback((m: PeerMsg) => {
+    if (m.type === 'shot') {
+      // host 权威：远端击球输入直接驱动本地物理
+      shoot(simRef.current, m.dir, m.power)
+    } else if (m.type === 'place-cue') {
+      placeCueBall(simRef.current, m.pos, 'free')
+      setGameState((prev) => confirmCuePlaced(prev))
+    } else if (m.type === 'hello') {
+      // 对方（guest）连接/重连成功：重发权威状态恢复对局
+      onlineRef.current?.net.sendPeer({
+        type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
+      })
+    } else if (m.type === 'restart') {
+      resetGame()
+      // host 收到 restart 后广播初始 state 给对方
+      // resetGame 的 setState 经 React 异步生效，gameStateRef 此刻仍是旧状态；
+      // 显式构造同源初始 state，保证广播内容与本地重开一致
+      gameStateRef.current = createGame('online')
+      onlineRef.current?.net.sendPeer({
+        type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
+      })
+    } else if (m.type === 'leave') {
+      setOnline(null)
+      setScreen('menu')
+    }
+  }, [resetGame])
+
+  // 联机对局：host 权威 + guest 乐观
+  const startOnline = useCallback((role: 'host' | 'guest', room = '') => {
+    const net = new NetConn({ url: WS_URL, role, room })
+    net.on({
+      onState: (s) => {
+        // host 权威状态覆盖本地
+        simRef.current.balls = s.balls.map((b) => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } }))
+        setGameState(s.gameState)
+        setOnline((o) => o && { ...o, peerLeft: false })
+      },
+      onPeer: (m) => handlePeerMsg(m),
+      onPeerLeft: () => setOnline((o) => o && { ...o, peerLeft: true }),
+      onRoomClosed: () => {
+        setOnline(null)
+        setScreen('menu')
+      },
+      onStatus: (status) => setOnline((o) => o && { ...o, status })
+    })
+    net.start()
+    setOnline({ net, role, status: 'connecting', peerLeft: false })
+    setSettings((s) => ({ ...s, mode: 'online' }))
+    setGameState(createGame('online'))
+    simRef.current = createSimulation(rackBalls(table), table)
+    setScreen('game')
+  }, [handlePeerMsg])
+
   const onShotResolved = useCallback((outcome: ShotOutcome) => {
     // 副作用放在 updater 外：React StrictMode 下 updater 可能被执行两次，改 sim 的副作用不能进 updater
     if (outcome.pocketedIds.includes(0)) {
@@ -68,19 +137,31 @@ export default function App() {
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
     setGameState(next)
+    // host 权威：每次结算后广播权威状态（含 game-over），guest 覆盖本地乐观模拟结果
+    if (onlineRef.current?.role === 'host' && onlineRef.current.net) {
+      onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current.balls, gameState: next })
+    }
   }, [])
 
   // 局末落库：构建对局记录 → 追加历史/更新累计/判定成就 → 持久化
   useEffect(() => {
     if (gameState.phase !== 'game-over' || recordedRef.current) return
     recordedRef.current = true
-    const record = buildMatchRecord(gameState, statsRef.current, settings)
+    // 联机对局对手同为人类：战绩按 pvp 口径计入（stats 层只识别 ai/pvp 两种模式）
+    const record = buildMatchRecord(gameState, statsRef.current, { ...settings, mode: settings.mode === 'online' ? 'pvp' : settings.mode })
     const { data } = applyRecord(loadStats(), record)
     saveStats(data)
   }, [gameState, settings])
 
-  const onCuePlaced = useCallback(() => {
+  // 自由球摆放确认：本地流转阶段；guest 追加发送 place-cue 让 host 同步摆放
+  const onCuePlaced = useCallback((pos: Vec2) => {
     setGameState((prev) => confirmCuePlaced(prev))
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'place-cue', pos })
+  }, [])
+
+  // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）
+  const onFire = useCallback((dir: Vec2, power: number) => {
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power })
   }, [])
 
   // 重摆（开球 8 号进袋）
@@ -120,7 +201,7 @@ export default function App() {
         // placeCueBall 成功时内部已置 inPlay=true；全部失败（实际不可达）保持白球离桌，
         // 仅防御告警，仍调 onCuePlaced 避免 AI 回合卡死（重叠由物理分离处理）
         if (!placed) console.warn('AI 自由球摆放全部失败，保持白球离桌')
-        onCuePlaced()
+        onCuePlaced(cue.pos)
       } else {
         // 开球走专门策略（炸散球堆 + 全力），常规击球走 AI 决策
         const shot = gameState.phase === 'break'
@@ -134,17 +215,46 @@ export default function App() {
 
   // AI 模式下仅玩家 0（人类）在自己回合可输入：否则 AI 900ms 思考窗口内玩家可抢先击球，
   // 与 AI 定时器形成双击，shoot() 清空 events 导致进袋记录丢失（软锁）；PvP 两人同屏不限
+  // online 模式：仅己方回合可输入，且要求连接正常、对方未断线（断线/重连窗口内本地不可输入）
+  const isHost = online?.role === 'host'
+  const myTurn = online === null || (isHost ? gameState.currentPlayer === 0 : gameState.currentPlayer === 1)
+  const onlineOk = online === null || (online.status === 'connected' && !online.peerLeft)
   const inputEnabled =
     gameState.phase !== 'game-over' &&
     !gameState.needsRerack &&
-    (settings.mode === 'pvp' || gameState.currentPlayer === 0)
+    onlineOk &&
+    (settings.mode === 'pvp' ? myTurn : settings.mode === 'ai' ? gameState.currentPlayer === 0 : myTurn)
+
+  // 重开：guest 发 restart 由 host 权威重开并广播；host 本地重开 + 广播；单机直接重开
+  const onRestartClick = () => {
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'restart' })
+    else if (onlineRef.current?.role === 'host') {
+      resetGame()
+      onlineRef.current.net.sendPeer({ type: 'restart' })
+    } else resetGame()
+  }
+
+  const onLeave = () => {
+    onlineRef.current?.net.sendPeer({ type: 'leave' })
+    onlineRef.current?.net.stop()
+    setOnline(null)
+    setScreen('menu')
+  }
 
   const panel = statsOpen && <StatsPanel onClose={() => setStatsOpen(false)} />
+  const onlineMenu = onlineMenuOpen && (
+    <OnlineMenu
+      onClose={() => setOnlineMenuOpen(false)}
+      onHost={() => { setOnlineMenuOpen(false); startOnline('host') }}
+      onJoin={(room) => { setOnlineMenuOpen(false); startOnline('guest', room) }}
+    />
+  )
   if (screen === 'menu') {
     return (
       <div className="app">
-        <Menu onStart={startGame} onStats={() => setStatsOpen(true)} />
+        <Menu onStart={startGame} onStats={() => setStatsOpen(true)} onOnline={() => setOnlineMenuOpen(true)} />
         {panel}
+        {onlineMenu}
       </div>
     )
   }
@@ -153,9 +263,11 @@ export default function App() {
       <HUD
         gameState={gameState}
         settings={settings}
-        onRestart={resetGame}
-        onMenu={() => setScreen('menu')}
+        onRestart={onRestartClick}
+        onMenu={onLeave}
         onStats={() => setStatsOpen(true)}
+        onlineStatus={online ? { status: online.status, roomCode: online.net.roomCode, peerLeft: online.peerLeft } : undefined}
+        isHost={isHost}
       />
       <GameCanvas
         sim={simRef.current}
@@ -166,6 +278,7 @@ export default function App() {
         cueConstraint={gameState.phase === 'break' ? 'behind-head-string' : 'free'}
         onShotResolved={onShotResolved}
         onCuePlaced={onCuePlaced}
+        onFire={onFire}
         sound={soundRef.current}
       />
       {panel}
