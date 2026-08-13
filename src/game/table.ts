@@ -63,6 +63,14 @@ export function rackBalls(table: TableGeom): Ball[] {
   const balls: Ball[] = []
   const spacing = BALL_RADIUS * 2 + 0.2
   const dy = spacing * Math.sin(Math.PI / 3)
+  // 白球必须放在数组首位：engine 的 shoot/placeCueBall 与 GameCanvas 均以 balls[0] 作为白球
+  balls.push({
+    id: 0,
+    pos: { ...table.headSpot },
+    vel: { x: 0, y: 0 },
+    radius: BALL_RADIUS,
+    inPlay: true
+  })
   RACK_ORDER.forEach((row, i) => {
     row.forEach((id, j) => {
       balls.push({
@@ -76,13 +84,6 @@ export function rackBalls(table: TableGeom): Ball[] {
         inPlay: true
       })
     })
-  })
-  balls.push({
-    id: 0,
-    pos: { ...table.headSpot },
-    vel: { x: 0, y: 0 },
-    radius: BALL_RADIUS,
-    inPlay: true
   })
   return balls
 }

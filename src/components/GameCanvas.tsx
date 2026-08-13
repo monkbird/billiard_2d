@@ -1,8 +1,13 @@
 import { useEffect, useRef } from 'react'
 import type { Simulation } from '../game/physics/engine'
-import { isSettled, stepSimulation } from '../game/physics/engine'
+import { isSettled, shoot, stepSimulation } from '../game/physics/engine'
 import type { TableGeom } from '../game/table'
 import type { Ball } from '../game/types'
+import type { ShotOutcome } from '../game/rules/eightball'
+import { predictShot } from '../game/prediction/trajectory'
+import type { PredictionResult } from '../game/prediction/trajectory'
+import type { Vec2 } from '../game/physics/vec'
+import { vDist, vNorm, vSub } from '../game/physics/vec'
 
 const MARGIN = 40
 
@@ -108,12 +113,102 @@ function lighten(hex: string): string {
   return `rgb(${r},${g},${b})`
 }
 
-interface GameCanvasProps {
-  sim: Simulation
+// ---- 预瞄线绘制 ----
+export function drawPrediction(
+  ctx: CanvasRenderingContext2D,
+  pred: PredictionResult | null,
+  _table: TableGeom,
+  power: number
+): void {
+  if (!pred) return
+  const off = (p: { x: number; y: number }) => ({ x: MARGIN + p.x, y: MARGIN + p.y })
+  ctx.lineWidth = 2
+  ctx.setLineDash([8, 6])
+  // 瞄准线（白）
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'
+  strokePoly(ctx, [pred.aimStart, pred.aimEnd].map(off))
+  // 目标球轨迹（橙）
+  ctx.strokeStyle = 'rgba(255,140,40,0.9)'
+  strokePoly(ctx, pred.targetPath.map(off))
+  // 白球偏转（青）
+  ctx.strokeStyle = 'rgba(70,200,220,0.9)'
+  strokePoly(ctx, pred.cuePath.map(off))
+  ctx.setLineDash([])
+  // 进袋高亮
+  if (pred.targetPocket) {
+    ctx.strokeStyle = 'rgba(255,220,60,0.95)'
+    ctx.lineWidth = 3
+    const p = off(pred.targetPocket.pos)
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, pred.targetPocket.radius * 0.85, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.lineWidth = 2
+  }
+  // 力度指示
+  ctx.fillStyle = 'rgba(255,255,255,0.9)'
+  ctx.font = '12px Arial'
+  ctx.textAlign = 'left'
+  ctx.fillText(`力度 ${Math.round(power * 100)}%`, 12, 22)
 }
 
-export default function GameCanvas({ sim }: GameCanvasProps) {
+function strokePoly(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[]): void {
+  if (pts.length < 2) return
+  ctx.beginPath()
+  ctx.moveTo(pts[0].x, pts[0].y)
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
+  ctx.stroke()
+}
+
+interface GameCanvasProps {
+  sim: Simulation
+  controlMode: 'drag' | 'point'      // 操作方式
+  enabled: boolean                   // 是否允许输入（回合等待中才 true）
+  onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
+  onEventSounds?: () => void         // 帧内新事件时触发音效（Task 10 接入）
+}
+
+interface AimState { dir: Vec2; power: number; dragging: boolean }
+
+export default function GameCanvas({ sim, controlMode, enabled, onShotResolved }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const aimRef = useRef<AimState | null>(null)
+  const predRef = useRef<PredictionResult | null>(null)
+  const shotFiredRef = useRef(false)
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+
+  const toGame = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
+    const canvas = canvasRef.current!
+    const rect = canvas.getBoundingClientRect()
+    const scaleX = (sim.table.bounds.w + MARGIN * 2) / rect.width
+    const scaleY = (sim.table.bounds.h + MARGIN * 2) / rect.height
+    return { x: (e.clientX - rect.left) * scaleX - MARGIN, y: (e.clientY - rect.top) * scaleY - MARGIN }
+  }
+
+  const updateAim = (p: { x: number; y: number }) => {
+    const cue = sim.balls[0]
+    if (controlMode === 'drag') {
+      const dist = vDist(cue.pos, p)
+      aimRef.current = { dir: vNorm(vSub(cue.pos, p)), power: Math.min(dist / 200, 1), dragging: true }
+    } else {
+      aimRef.current = { dir: vNorm(vSub(p, cue.pos)), power: aimRef.current?.power ?? 0.5, dragging: false }
+    }
+    if (aimRef.current && aimRef.current.power > 0.02) {
+      predRef.current = predictShot(cue.pos, sim.balls, sim.table, aimRef.current.dir, aimRef.current.power)
+    } else {
+      predRef.current = null
+    }
+  }
+
+  const fire = () => {
+    const aim = aimRef.current
+    if (!aim || aim.power <= 0.05 || !enabledRef.current) return
+    shoot(sim, aim.dir, aim.power)
+    aimRef.current = null
+    predRef.current = null
+    // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 的 false→true 跳变。
+    // 这样 App 层直接调 sim.shoot（AI 击球）同样能触发停稳回调。
+  }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -127,27 +222,98 @@ export default function GameCanvas({ sim }: GameCanvasProps) {
     canvas.height = H * dpr
     ctx.scale(dpr, dpr)
 
+    const onMove = (e: MouseEvent) => {
+      if (!enabledRef.current || sim.shotActive) return
+      const p = toGame(e)
+      if (controlMode === 'drag') {
+        if (aimRef.current?.dragging) updateAim(p)
+      } else {
+        updateAim(p)
+      }
+    }
+    const onDown = (e: MouseEvent) => {
+      if (!enabledRef.current || sim.shotActive) return
+      const p = toGame(e)
+      const cue = sim.balls[0]
+      if (controlMode === 'drag') {
+        if (vDist(p, cue.pos) < cue.radius * 3) {
+          aimRef.current = { dir: { x: 0, y: 1 }, power: 0, dragging: true }
+          updateAim(p)
+        }
+      }
+    }
+    const onUp = () => {
+      if (controlMode === 'drag') fire()
+    }
+    const onClick = () => {
+      if (controlMode === 'point') fire()
+    }
+    const onWheel = (e: WheelEvent) => {
+      if (controlMode !== 'point' || !enabledRef.current || sim.shotActive) return
+      e.preventDefault()
+      const cur = aimRef.current?.power ?? 0.5
+      const next = Math.min(1, Math.max(0, cur - e.deltaY * 0.001))
+      aimRef.current = { dir: aimRef.current?.dir ?? { x: 0, y: 1 }, power: next, dragging: false }
+      if (next > 0.02) {
+        predRef.current = predictShot(sim.balls[0].pos, sim.balls, sim.table, aimRef.current.dir, next)
+      } else {
+        predRef.current = null
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (controlMode !== 'point' || !enabledRef.current || sim.shotActive) return
+      // 键盘走的也是 onWheel：补上 preventDefault 占位，否则 {deltaY} 假事件会在此处抛 TypeError
+      if (e.key === 'ArrowUp') onWheel({ deltaY: -50, preventDefault: () => {} } as WheelEvent)
+      if (e.key === 'ArrowDown') onWheel({ deltaY: 50, preventDefault: () => {} } as WheelEvent)
+    }
+    canvas.addEventListener('mousemove', onMove)
+    canvas.addEventListener('mousedown', onDown)
+    window.addEventListener('mouseup', onUp)
+    canvas.addEventListener('click', onClick)
+    canvas.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('keydown', onKey)
+
     let raf = 0
     let last = performance.now()
     const loop = (now: number) => {
       const dt = Math.min((now - last) / 1000, 0.05)
       last = now
+      const wasActive = sim.shotActive
+      if (!wasActive && sim.shotActive) shotFiredRef.current = true
       if (!isSettled(sim)) stepSimulation(sim, dt)
+      if (wasActive && !sim.shotActive && shotFiredRef.current) {
+        shotFiredRef.current = false
+        const pocketedIds = sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId)
+        onShotResolved({
+          firstContactId: sim.firstContactId,
+          railContact: sim.anyRailContact,
+          pocketedIds
+        })
+      }
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
       for (const b of sim.balls) {
         if (b.inPlay) drawBall(ctx, b, sim.table)
       }
+      if (sim.balls[0].inPlay) drawPrediction(ctx, predRef.current, sim.table, aimRef.current?.power ?? 0)
       raf = requestAnimationFrame(loop)
     }
     raf = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(raf)
-  }, [sim])
+    return () => {
+      cancelAnimationFrame(raf)
+      canvas.removeEventListener('mousemove', onMove)
+      canvas.removeEventListener('mousedown', onDown)
+      window.removeEventListener('mouseup', onUp)
+      canvas.removeEventListener('click', onClick)
+      canvas.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [sim, controlMode, onShotResolved])
 
   return (
     <canvas
       ref={canvasRef}
-      style={{ width: sim.table.bounds.w + MARGIN * 2, height: sim.table.bounds.h + MARGIN * 2, display: 'block' }}
+      style={{ width: sim.table.bounds.w + MARGIN * 2, height: sim.table.bounds.h + MARGIN * 2, display: 'block', cursor: 'crosshair' }}
     />
   )
 }
