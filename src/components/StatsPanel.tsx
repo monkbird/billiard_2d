@@ -1,0 +1,95 @@
+import { useState } from 'react'
+import { ACHIEVEMENTS } from '../game/stats/achievements'
+import type { MatchRecord } from '../game/stats/match'
+import { loadStats } from '../game/stats/storage'
+
+const MODE_LABEL = { ai: '对战 AI', pvp: '双人对战' } as const
+const DIFF_LABEL = { easy: '简单', medium: '中等', hard: '困难' } as const
+const CATS: ('生涯' | '技巧' | '高分·AI')[] = ['生涯', '技巧', '高分·AI']
+
+function recordLine(r: MatchRecord): string {
+  const win = r.winner === null ? '平局' : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
+  const fouls = r.fouls[0] + r.fouls[1] > 0 ? ` · 犯规 ${r.fouls[0] + r.fouls[1]}` : ''
+  return `${win} · ${r.scores[0]}:${r.scores[1]}${fouls} · ${r.shots} 杆`
+}
+
+export default function StatsPanel({ onClose }: { onClose: () => void }) {
+  const [tab, setTab] = useState<'achievements' | 'records'>('achievements')
+  const stats = loadStats() // 每次打开重新读取，保证最新
+
+  return (
+    <div className="stats-overlay" onClick={onClose}>
+      <div className="stats-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="stats-head">
+          <h2>成就 · 战绩</h2>
+          <button className="stats-close" onClick={onClose}>✕</button>
+        </div>
+        <div className="stats-tabs">
+          <button className={tab === 'achievements' ? 'active' : ''} onClick={() => setTab('achievements')}>
+            成就（{Object.keys(stats.achievements).length}/{ACHIEVEMENTS.length}）
+          </button>
+          <button className={tab === 'records' ? 'active' : ''} onClick={() => setTab('records')}>战绩</button>
+        </div>
+
+        {tab === 'achievements' ? (
+          <div className="stats-body">
+            {CATS.map((cat) => (
+              <div key={cat} className="ach-cat">
+                <h3>{cat}</h3>
+                <ul className="ach-list">
+                  {ACHIEVEMENTS.filter((a) => a.cat === cat).map((a) => {
+                    const at = stats.achievements[a.id]
+                    return (
+                      <li key={a.id} className={`ach-item ${at ? 'unlocked' : 'locked'}`}>
+                        <span className="ach-icon">{at ? a.icon : '🔒'}</span>
+                        <div className="ach-info">
+                          <span className="ach-name">{a.name}</span>
+                          <span className="ach-desc">{a.desc}</span>
+                        </div>
+                        <span className="ach-time">{at ?? ''}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="stats-body">
+            {stats.best ? (
+              <div className="best-card">
+                <span className="best-label">最高积分</span>
+                <span className="best-score">{stats.best.score}</span>
+                <span className="best-meta">
+                  {stats.best.date} · {MODE_LABEL[stats.best.mode]}
+                  {stats.best.difficulty ? ` · ${DIFF_LABEL[stats.best.difficulty]}` : ''}
+                  {stats.best.winner === 0 ? ' · 获胜' : stats.best.winner === 1 ? ' · 落败' : ' · 平局'}
+                </span>
+              </div>
+            ) : (
+              <div className="best-card empty">暂无对局记录，开始你的第一局！</div>
+            )}
+            <div className="totals-row">
+              <span>总对局 <b>{stats.totals.games}</b></span>
+              <span>胜场 <b>{stats.totals.wins}</b></span>
+              <span>击败 AI <b>{stats.totals.aiWins}</b></span>
+            </div>
+            <h3 className="rec-head">最近对局</h3>
+            {stats.records.length === 0 ? (
+              <p className="rec-empty">暂无记录</p>
+            ) : (
+              <ul className="rec-list">
+                {stats.records.slice(0, 20).map((r, i) => (
+                  <li key={i}>
+                    <span className="rec-date">{r.date}</span>
+                    <span className="rec-line">{recordLine(r)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

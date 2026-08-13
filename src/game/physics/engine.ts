@@ -11,6 +11,8 @@ export interface PhysicsEvent {
   type: 'contact' | 'rail' | 'pocket'
   ballId: number
   otherBallId?: number
+  // pocket 事件专用：袋口在 table.pockets 中的索引（8 号进袋方式/翻袋判定等统计用）
+  pocketIndex?: number
 }
 
 export interface Simulation {
@@ -87,10 +89,15 @@ export function stepSimulation(sim: Simulation, dt: number): void {
 
 function substep(sim: Simulation, h: number): void {
   const { balls, table } = sim
-  // 1. 位置积分
+  // 1. 位置积分（同步积分球面姿态：无滑滚动 ω = ẑ×v/R，转轴为水平面内垂直于速度的方向，
+  //    每子步绕该轴旋转 v·h/R 弧度——供渲染层做数字徽标/色带的真实滚动投影）
   for (const b of balls) {
     if (!b.inPlay) continue
     b.pos = vAdd(b.pos, vScale(b.vel, h))
+    const speed = vLen(b.vel)
+    if (speed > 1e-9) {
+      b.rot = rollRot(b.rot, -b.vel.y / speed, b.vel.x / speed, (speed * h) / b.radius)
+    }
   }
   // 2. 球-球碰撞
   for (let i = 0; i < balls.length; i++) {
@@ -142,11 +149,12 @@ function substep(sim: Simulation, h: number): void {
   //    而球心被钳制在库壁内侧——只有捕获圆延伸进界内一个球半径，进球才能被捕捉）
   for (const b of balls) {
     if (!b.inPlay) continue
-    for (const p of table.pockets) {
+    for (let i = 0; i < table.pockets.length; i++) {
+      const p = table.pockets[i]
       if (vDist(b.pos, p.pos) < p.radius + table.ballRadius) {
         b.inPlay = false
         b.vel = { x: 0, y: 0 }
-        sim.events.push({ type: 'pocket', ballId: b.id })
+        sim.events.push({ type: 'pocket', ballId: b.id, pocketIndex: i })
         break
       }
     }
@@ -176,11 +184,32 @@ function railNormal(rail: Rail, table: TableGeom) {
   return vLen(n) < 1e-9 ? { x: 0, y: 1 } : n
 }
 
+// Rodrigues 旋转：绕单位轴 (ax, ay, 0)（转轴在台面内，垂直于速度）旋转 ang 弧度，
+// 左乘到现有姿态矩阵上（世界系增量旋转）。m 为 3×3 行主序，undefined 视为单位阵
+function rollRot(m: number[] | undefined, ax: number, ay: number, ang: number): number[] {
+  const c = Math.cos(ang)
+  const s = Math.sin(ang)
+  const t = 1 - c
+  const r = [
+    c + ax * ax * t, ax * ay * t, ay * s,
+    ax * ay * t, c + ay * ay * t, -ax * s,
+    -ay * s, ax * s, c
+  ]
+  if (!m) return r
+  const out = new Array<number>(9)
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      out[i * 3 + j] = r[i * 3] * m[j] + r[i * 3 + 1] * m[3 + j] + r[i * 3 + 2] * m[6 + j]
+    }
+  }
+  return out
+}
+
 export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'behind-head-string'): boolean {
   const { table, balls } = sim
   const R = table.ballRadius
-  if (pos.x < R || pos.x > table.bounds.x + table.bounds.w - R) return false
-  if (pos.y < R || pos.y > table.bounds.y + table.bounds.h - R) return false
+  if (pos.x < table.bounds.x + R || pos.x > table.bounds.x + table.bounds.w - R) return false
+  if (pos.y < table.bounds.y + R || pos.y > table.bounds.y + table.bounds.h - R) return false
   // 开球端在左侧：开球线后的合法摆放区为 x <= headString
   if (constraint === 'behind-head-string' && pos.x > table.headString) return false
   // 袋口捕获区（与 substep 捕获半径一致）：摆进袋口捕获圆内的球下一帧即被捕获

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
+import { createSimulation, shoot, stepSimulation } from '../physics/engine'
 import { createTable } from '../table'
 import { BALL_RADIUS, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
@@ -19,7 +20,8 @@ describe('firstCollisionBall', () => {
   })
 
   it('无球可撞返回 null', () => {
-    expect(firstCollisionBall({ x: 100, y: 100 }, { x: 1, y: 0 }, [ball(1, 200, 130)], BALL_RADIUS)).toBeNull()
+    // 垂直距离 40 > 2R=32：射线擦过但不命中
+    expect(firstCollisionBall({ x: 100, y: 100 }, { x: 1, y: 0 }, [ball(1, 200, 140)], BALL_RADIUS)).toBeNull()
   })
 })
 
@@ -55,14 +57,18 @@ describe('predictShot 正碰', () => {
     expect(Math.abs(pred.aimEnd.y - (SIDE_POCKET_R * 0.9 - 16))).toBeLessThan(3)
   })
 
-  it('切角 45°：白球偏转方向垂直于球心连线', () => {
-    const d = vNorm({ x: 1, y: 1 })
-    // 球心 (139.5, 100) 距 45° 射线的垂直距离 ≈ 27.93（接触圆半径 28），构成真实 45° 切角
-    const pred = predictShot({ x: 100, y: 100 }, [ball(1, 139.5, 100)], table, d, 1)
+  it('切角 45°：目标球沿真实接触法线走出，白球偏转方向垂直于接触法线', () => {
+    // 真实 45° 切角：目标球心相对瞄准线的垂直偏移 = 2R·sin45° ≈ 19.8
+    const off = 2 * BALL_RADIUS * Math.sin(Math.PI / 4)
+    const pred = predictShot({ x: 100, y: 100 }, [ball(1, 200, 100 + off)], table, { x: 1, y: 0 }, 1)
+    expect(pred.hitBallId).toBe(1)
+    // 接触法线 n = (cos45°, sin45°)：目标球轨迹第一段沿 n 方向
+    const targetSeg = vNorm({ x: pred.targetPath[1].x - pred.targetPath[0].x, y: pred.targetPath[1].y - pred.targetPath[0].y })
+    expect(vDot(targetSeg, vNorm({ x: 1, y: 1 }))).toBeCloseTo(1, 1)
+    // 白球保留切向分量：偏转方向与接触法线近乎垂直（e=0.95 的 stun 近似）
     expect(pred.cuePath.length).toBeGreaterThan(1)
     const deflectDir = vNorm({ x: pred.cuePath[1].x - pred.cuePath[0].x, y: pred.cuePath[1].y - pred.cuePath[0].y })
-    // 白球偏转方向与球心连线方向 (1,0) 近乎垂直
-    expect(Math.abs(vDot(deflectDir, { x: 1, y: 0 }))).toBeLessThan(0.1)
+    expect(Math.abs(vDot(deflectDir, vNorm({ x: 1, y: 1 })))).toBeLessThan(0.1)
   })
 
   it('力度影响轨迹长度', () => {
@@ -70,6 +76,19 @@ describe('predictShot 正碰', () => {
     const strong = predictShot({ x: 100, y: 100 }, [ball(1, 200, 100)], table, { x: 1, y: 0 }, 1)
     expect(weak.targetPath.length).toBeLessThanOrEqual(strong.targetPath.length)
     expect(weak.targetPath[1].x).toBeLessThan(strong.targetPath[1].x)
+  })
+
+  it('切角击球：预测目标球方向与物理引擎一致', () => {
+    // 真实 45° 切角，用引擎实测碰撞后目标球速度方向，与预测轨迹第一段比对
+    const off = 2 * BALL_RADIUS * Math.sin(Math.PI / 4)
+    const sim = createSimulation([ball(0, 100, 100), ball(1, 200, 100 + off)], table)
+    shoot(sim, { x: 1, y: 0 }, 1)
+    for (let i = 0; i < 600 && sim.firstContactId === null; i++) stepSimulation(sim, 1 / 240)
+    expect(sim.firstContactId).toBe(1)
+    const pred = predictShot({ x: 100, y: 100 }, [ball(1, 200, 100 + off)], table, { x: 1, y: 0 }, 1)
+    const physDir = vNorm(sim.balls[1].vel)
+    const predDir = vNorm({ x: pred.targetPath[1].x - pred.targetPath[0].x, y: pred.targetPath[1].y - pred.targetPath[0].y })
+    expect(vDot(physDir, predDir)).toBeCloseTo(1, 1)
   })
 })
 

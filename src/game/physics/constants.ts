@@ -1,4 +1,4 @@
-export const BALL_RADIUS = 14
+export const BALL_RADIUS = 13
 export const MAX_SHOT_SPEED = 2400
 export const MIN_STOP_SPEED = 12
 export const FRICTION_K = 1.4

@@ -26,6 +26,15 @@ describe('开球阶段', () => {
     expect(s.phase).toBe('play')
   })
 
+  it('犯规击球的进球不定花色（球台保持开放）', () => {
+    // 白球与 3 号同进：3 号留在袋中，但犯规不定花色，对方自由球且 groups 仍为空
+    const s = applyShot(createGame('pvp'), shot({ firstContactId: 3, pocketedIds: [0, 3] }))
+    expect(s.groups).toEqual([null, null])
+    expect(s.pocketed).toContain(3)
+    expect(s.phase).toBe('free-ball')
+    expect(s.currentPlayer).toBe(1)
+  })
+
   it('开球 8 号进袋不犯规 → 重摆重开', () => {
     const s = applyShot(createGame('pvp'), shot({ firstContactId: 8, pocketedIds: [8] }))
     expect(s.needsRerack).toBe(true)
@@ -115,5 +124,39 @@ describe('辅助函数', () => {
     const s = confirmCuePlaced(free)
     expect(s.phase).toBe('play')
     expect(s.currentPlayer).toBe(1)
+  })
+})
+
+describe('计分与连杆奖励', () => {
+  it('合法进球 +100/颗', () => {
+    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
+    expect(s.scores[0]).toBe(100)
+    const s2 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2, 3] }))
+    expect(s2.scores[0]).toBe(200)
+  })
+
+  it('连续得分杆追加 +50 连杆奖', () => {
+    const s1 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
+    expect(s1.streak).toBe(1)
+    const s2 = applyShot(s1, shot({ firstContactId: 3, pocketedIds: [3] }))
+    expect(s2.scores[0]).toBe(250) // 100 + (100+50)
+    expect(s2.streak).toBe(2)
+    // 未进球换人：连杆中断
+    const s3 = applyShot(s2, shot({ firstContactId: 4, pocketedIds: [] }))
+    expect(s3.streak).toBe(0)
+  })
+
+  it('犯规 −50，扣到 0 为止', () => {
+    const rich: GameState = { ...midState(), scores: [200, 0] }
+    expect(applyShot(rich, shot({ firstContactId: 9, pocketedIds: [] })).scores[0]).toBe(150)
+    const poor: GameState = { ...midState(), scores: [30, 0] }
+    expect(applyShot(poor, shot({ firstContactId: 9, pocketedIds: [] })).scores[0]).toBe(0)
+  })
+
+  it('合法打进 8 号获胜 +300', () => {
+    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7], scores: [420, 100] }
+    const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))
+    expect(s.winner).toBe(0)
+    expect(s.scores[0]).toBe(720)
   })
 })

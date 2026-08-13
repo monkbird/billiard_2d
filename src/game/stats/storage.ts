@@ -1,0 +1,110 @@
+// 持久化存储：localStorage 读写（容错解析）+ 对局记录落库（更新累计/最高分/成就解锁）
+import type { MatchRecord } from './match'
+import { ACHIEVEMENTS, evaluateAchievements } from './achievements'
+
+const KEY = 'billiard2d.stats.v1'
+const MAX_RECORDS = 200
+
+export interface Totals {
+  games: number      // 累计完成局数
+  wins: number       // 玩家 1 累计胜场
+  aiWins: number     // 累计击败 AI 局数
+  currentWinStreak: number  // 当前连胜局数（输局归零）
+  bestWinStreak: number     // 历史最长连胜
+}
+
+export interface Best {
+  score: number      // 玩家 1 单局最高分
+  date: string
+  mode: 'ai' | 'pvp'
+  difficulty: 'easy' | 'medium' | 'hard' | null
+  winner: 0 | 1 | null
+}
+
+export interface StatsData {
+  records: MatchRecord[]
+  achievements: Record<string, string> // 成就 id → 解锁时间
+  best: Best | null
+  totals: Totals
+}
+
+export function emptyStats(): StatsData {
+  return {
+    records: [],
+    achievements: {},
+    best: null,
+    totals: { games: 0, wins: 0, aiWins: 0, currentWinStreak: 0, bestWinStreak: 0 }
+  }
+}
+
+// localStorage 可能不可用（隐私模式/异常），任何失败都回退默认数据
+export function loadStats(): StatsData {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return emptyStats()
+    const parsed = JSON.parse(raw) as Partial<StatsData>
+    return {
+      records: Array.isArray(parsed.records) ? parsed.records : [],
+      achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
+      best: parsed.best ?? null,
+      totals: {
+        games: parsed.totals?.games ?? 0,
+        wins: parsed.totals?.wins ?? 0,
+        aiWins: parsed.totals?.aiWins ?? 0,
+        currentWinStreak: parsed.totals?.currentWinStreak ?? 0,
+        bestWinStreak: parsed.totals?.bestWinStreak ?? 0
+      }
+    }
+  } catch {
+    return emptyStats()
+  }
+}
+
+export function saveStats(data: StatsData): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(data))
+  } catch {
+    // 存储失败不影响游戏
+  }
+}
+
+export interface NewAchievement {
+  id: string
+  name: string
+  icon: string
+  unlockedAt: string
+}
+
+// 对局落库：追加记录 + 更新累计/最高分 + 判定新解锁成就（纯数据变换，可测）。
+// now 可注入（测试用），默认本地时间字符串
+export function applyRecord(
+  data: StatsData,
+  record: MatchRecord,
+  now = new Date().toLocaleString('zh-CN', { hour12: false })
+): { data: StatsData; newAchievements: NewAchievement[] } {
+  const currentWinStreak = record.winner === 0 ? data.totals.currentWinStreak + 1 : 0
+  const totals = {
+    games: data.totals.games + 1,
+    wins: data.totals.wins + (record.winner === 0 ? 1 : 0),
+    aiWins: data.totals.aiWins + (record.mode === 'ai' && record.winner === 0 ? 1 : 0),
+    currentWinStreak,
+    bestWinStreak: Math.max(data.totals.bestWinStreak, currentWinStreak)
+  }
+  // 成就判定用"含本局"的累计值
+  const freshIds = evaluateAchievements(record, totals, new Set(Object.keys(data.achievements)))
+  const achievements = { ...data.achievements }
+  const newAchievements: NewAchievement[] = []
+  const defs = new Map(ACHIEVEMENTS.map((a) => [a.id, a]))
+  for (const id of freshIds) {
+    achievements[id] = now
+    const def = defs.get(id)
+    if (def) newAchievements.push({ id, name: def.name, icon: def.icon, unlockedAt: now })
+  }
+  // 最高分：玩家 1（人类）单局分数
+  const best =
+    data.best === null || record.scores[0] > data.best.score
+      ? { score: record.scores[0], date: record.date, mode: record.mode, difficulty: record.difficulty, winner: record.winner }
+      : data.best
+  const records = [record, ...data.records].slice(0, MAX_RECORDS)
+  return { data: { records, achievements, best, totals }, newAchievements }
+}

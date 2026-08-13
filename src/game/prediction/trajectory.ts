@@ -1,5 +1,5 @@
 import { FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL } from '../physics/constants'
-import { rayCircleHit, raySegmentIntersect, vAdd, vDot, vLen, vNorm, vScale, vSub } from '../physics/vec'
+import { rayCircleHit, raySegmentIntersect, vAdd, vDist, vDot, vLen, vNorm, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 import type { Ball } from '../types'
 import type { Pocket, Rail, TableGeom } from '../table'
@@ -21,11 +21,13 @@ export interface TraceResult {
 export function rayBallHit(cuePos: Vec2, dir: Vec2, ballPos: Vec2, radius: number): number | null {
   const q = vSub(ballPos, cuePos)
   const proj = vDot(q, dir)
-  const perp2 = vDot(q, q) - proj * proj
+  // clamp 非负：球恰好接触（|q|²≈proj²）时浮点误差会得到微负 perp² → √ 超 proj
+  const perp2 = Math.max(0, vDot(q, q) - proj * proj)
   const r2 = (2 * radius) * (2 * radius)
   if (perp2 > r2) return null
   const t = proj - Math.sqrt(r2 - perp2)
-  return t >= 0 ? t : null
+  // 容差：相切边界（|q|≈2R）浮点噪声使 t 微负（如 -1e-14），视为 0 命中
+  return t >= -1e-6 ? Math.max(0, t) : null
 }
 
 export function firstCollisionBall(
@@ -180,14 +182,18 @@ export function predictShot(
   result.hitBallId = hit.ballId
   result.aimEnd = hit.hitPoint
   const target = balls.find((b) => b.id === hit.ballId)!
-  const n = vNorm(vSub(target.pos, cuePos))
-  const v0 = power * MAX_SHOT_SPEED
-  const vn = vDot(vScale(d, v0), n)
+  // 碰撞法线取接触瞬间的球心连线（hitPoint→target），与引擎子步碰撞一致；
+  // 若取当前白球位置→target，切角球的预测方向会系统性偏向瞄准线方向
+  const n = vNorm(vSub(target.pos, hit.hitPoint))
+  // 白球走到接触点前已被摩擦减速：指数衰减模型下 v_contact = v0 − K·行程（与 tracePath 同源）
+  const aimDist = vDist(hit.hitPoint, cuePos)
+  const vContact = Math.max(power * MAX_SHOT_SPEED - FRICTION_K * aimDist, 0)
+  const vn = vDot(vScale(d, vContact), n)
   const targetSpeed = (vn * (1 + RESTITUTION_BALL)) / 2
-  const cueRemain = vSub(vScale(d, v0), vScale(n, targetSpeed))
+  const cueRemain = vSub(vScale(d, vContact), vScale(n, targetSpeed))
   const cueRemainSpeed = vLen(cueRemain)
 
-  const tp = tracePath(hit.hitPoint, n, targetSpeed, table, maxSegments)
+  const tp = tracePath(target.pos, n, targetSpeed, table, maxSegments)
   result.targetPath = tp.points
   result.targetPocket = tp.pocket
   if (cueRemainSpeed >= MIN_STOP_SPEED * 1.5) {

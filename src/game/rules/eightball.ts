@@ -8,6 +8,10 @@ export interface ShotOutcome {
   firstContactId: number | null
   railContact: boolean
   pocketedIds: number[]
+  // 统计扩展（applyShot 不消费，透传给对局统计层）：
+  // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）
+  pocketedPockets?: Record<number, number>
+  railContactBallIds?: number[]
 }
 
 export interface GameState {
@@ -19,6 +23,10 @@ export interface GameState {
   winner: 0 | 1 | null
   message: string
   needsRerack: boolean
+  // 计分：合法打进己方球 +100/颗；同一方连续得分杆每杆追加 +50 连杆奖（streak 计连续得分杆数）；
+  // 犯规 −50（扣到 0 为止）；合法打进 8 号获胜 +300
+  scores: [number, number]
+  streak: number
 }
 
 export function createGame(mode: GameMode): GameState {
@@ -30,7 +38,9 @@ export function createGame(mode: GameMode): GameState {
     pocketed: [],
     winner: null,
     message: '开球！白球请在开球线后摆放',
-    needsRerack: false
+    needsRerack: false,
+    scores: [0, 0],
+    streak: 0
   }
 }
 
@@ -79,13 +89,18 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
   // 8 号进袋胜负（非开球阶段）
   if (eightIn) {
     if (foul) return gameOver(state, opp, '犯规打进8号球，判负！')
-    if (eightIsLegal) return gameOver(state, me, `玩家${me + 1}打进8号球，获胜！`)
+    if (eightIsLegal) {
+      const scores: [number, number] = [...state.scores]
+      scores[me] += 300 // 获胜奖励
+      return { ...gameOver(state, me, `玩家${me + 1}打进8号球，获胜！`), scores }
+    }
     return gameOver(state, opp, '未清完己方球打进8号，判负！')
   }
 
   const pocketed = [...state.pocketed, ...pocketedOthers]
   let groups: [BallGroup | null, BallGroup | null] = [...state.groups]
-  if (groups[me] === null && pocketedOthers.length > 0) {
+  // 犯规击球的进球不定花色：犯规后球台保持开放，由对方自由球后的首个合法进球定花色
+  if (!foul && groups[me] === null && pocketedOthers.length > 0) {
     const firstPotted = pocketedOthers[0]
     if (firstPotted !== 8) {
       const g = ballGroup(firstPotted)
@@ -95,21 +110,31 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
   }
 
   if (foul) {
+    const scores: [number, number] = [...state.scores]
+    scores[me] = Math.max(0, scores[me] - 50)
     return {
-      ...state, pocketed, groups,
+      ...state, pocketed, groups, scores, streak: 0,
       phase: 'free-ball', currentPlayer: opp,
-      message: '犯规！对方获得自由球'
+      message: '犯规！对方获得自由球（−50 分）'
     }
   }
 
-  const pottedMyBalls = pocketedOthers.some(
+  const myPotted = pocketedOthers.filter(
     (id) => groups[me] === null || ballGroup(id) === groups[me]
-  )
-  if (pottedMyBalls) {
-    return { ...state, pocketed, groups, phase: 'play', message: '进球！继续击球' }
+  ).length
+  if (myPotted > 0) {
+    const streak = state.streak + 1
+    const gained = myPotted * 100 + (streak - 1) * 50 // 连杆奖：连续得分杆每杆 +50
+    const scores: [number, number] = [...state.scores]
+    scores[me] += gained
+    return {
+      ...state, pocketed, groups, scores, streak,
+      phase: 'play',
+      message: streak > 1 ? `连杆 ×${streak}！+${gained} 分，继续击球` : `进球！+${gained} 分，继续击球`
+    }
   }
   return {
-    ...state, pocketed, groups,
+    ...state, pocketed, groups, streak: 0,
     phase: 'play', currentPlayer: opp,
     message: pocketedOthers.length > 0 ? '对方球入袋，换对方击球' : '换对方击球'
   }

@@ -10,7 +10,7 @@ export interface Settings {
 
 const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等', hard: '困难' }
 
-export default function Menu({ onStart }: { onStart: (s: Settings) => void }) {
+export default function Menu({ onStart, onStats }: { onStart: (s: Settings) => void; onStats: () => void }) {
   const [mode, setMode] = useState<'pvp' | 'ai'>('ai')
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')
   const [control, setControl] = useState<'drag' | 'point'>('drag')
@@ -18,8 +18,9 @@ export default function Menu({ onStart }: { onStart: (s: Settings) => void }) {
 
   return (
     <div className="menu">
-      <h1>🎱 2D 桌面台球</h1>
-      <p className="menu-sub">八球规则 · 预瞄轨迹 · 多段反弹预测</p>
+      <h1>2D 桌面台球</h1>
+      <p className="menu-sub">EIGHT BALL · 黑八俱乐部</p>
+      <div className="menu-divider">◆</div>
       <div className="menu-group">
         <label>对战模式</label>
         <div className="menu-row">
@@ -43,7 +44,7 @@ export default function Menu({ onStart }: { onStart: (s: Settings) => void }) {
         <label>操作方式</label>
         <div className="menu-row">
           <button className={control === 'drag' ? 'active' : ''} onClick={() => setControl('drag')}>拖拽式（向后拉杆）</button>
-          <button className={control === 'point' ? 'active' : ''} onClick={() => setControl('point')}>指向式（鼠标指向+滚轮力度）</button>
+          <button className={control === 'point' ? 'active' : ''} onClick={() => setControl('point')}>指向式（指向+滚轮调力）</button>
         </div>
       </div>
       <div className="menu-group">
@@ -52,6 +53,7 @@ export default function Menu({ onStart }: { onStart: (s: Settings) => void }) {
         </label>
       </div>
       <button className="start-btn" onClick={() => onStart({ mode, difficulty, control, sound })}>开始游戏</button>
+      <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
       <p className="menu-hint">规则：开球后首个进袋球定花色 · 打进己方球继续 · 犯规对方自由球 · 8 号最后打进获胜</p>
     </div>
   )

@@ -1,0 +1,160 @@
+// 单局统计：跨杆累计（犯规/连杆/进球/开球绝杀/分差），供对局记录与成就判定使用。
+// 统计与规则状态（GameState）分离——applyShot 保持纯规则流转，累计在 App 层逐杆调用
+import { ballGroup } from '../types'
+import type { GameState, ShotOutcome } from '../rules/eightball'
+
+export interface MatchStats {
+  fouls: [number, number]          // 双方犯规次数
+  shots: [number, number]          // 双方击球杆数
+  maxStreak: [number, number]      // 双方单局最大连杆（连续得分杆）
+  potRun: [number, number]         // 当前连续得分杆累计进球数
+  maxPotRun: [number, number]      // 单局最大连续得分杆进球数（清台判定）
+  minLead: [number, number]        // 各自最小领先（负=落后，翻盘判定）
+  maxLead: [number, number]        // 各自最大领先
+  breakPotted: boolean             // 开球直接进球
+  breakEight: boolean              // 开球直接进 8 号（重摆）
+  bestShotScore: [number, number]  // 双方各自单杆最高得分（含连杆奖）
+  cuePocketed: [number, number]    // 双方各自白球落袋次数
+  breakPottedCount: number         // 开球直接进球总数（8 号重摆计 1）
+  maxShotPots: [number, number]    // 双方各自单杆最大进球数
+  potShots: [number, number]       // 双方各自进球杆数（每杆有己方球入袋计 1）
+  eightPocketIdx: number           // 8 号进袋口索引（table.pockets 下标），未进为 -1
+  eightViaRail: boolean            // 8 号进袋前本杆碰过库（翻袋判定）
+}
+
+export function emptyMatchStats(): MatchStats {
+  return {
+    fouls: [0, 0],
+    shots: [0, 0],
+    maxStreak: [0, 0],
+    potRun: [0, 0],
+    maxPotRun: [0, 0],
+    minLead: [0, 0],
+    maxLead: [0, 0],
+    breakPotted: false,
+    breakEight: false,
+    bestShotScore: [0, 0],
+    cuePocketed: [0, 0],
+    breakPottedCount: 0,
+    maxShotPots: [0, 0],
+    potShots: [0, 0],
+    eightPocketIdx: -1,
+    eightViaRail: false
+  }
+}
+
+// 每杆结算后累计：prev = applyShot 前的状态，next = applyShot 后的状态。
+// 击球方取 prev.currentPlayer（犯规后 next.currentPlayer 已换手）。
+// outcome 仅统计层消费（白球落袋/8 号进袋方式），可省略
+export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: GameState, outcome?: ShotOutcome): void {
+  if (prev.phase === 'game-over') return
+  const me = prev.currentPlayer
+  const opp = (1 - me) as 0 | 1
+  stats.shots[me]++
+
+  const foul = next.phase === 'free-ball' && prev.phase !== 'free-ball'
+  const myPotted = Math.max(0, next.pocketed.length - prev.pocketed.length)
+
+  // 单杆得分（含连杆奖）与进球杆数
+  stats.bestShotScore[me] = Math.max(stats.bestShotScore[me], next.scores[me] - prev.scores[me])
+  stats.maxShotPots[me] = Math.max(stats.maxShotPots[me], myPotted)
+  if (myPotted > 0) stats.potShots[me]++
+
+  // 白球落袋（需 outcome：next 状态不区分犯规类型）
+  if (outcome && outcome.pocketedIds.includes(0)) stats.cuePocketed[me]++
+
+  // 8 号进袋方式（需 outcome：袋口索引与碰库信息只在事件流里）
+  const eightPocketed = outcome?.pocketedIds.includes(8) ?? false
+  if (eightPocketed && outcome) {
+    stats.eightPocketIdx = outcome.pocketedPockets?.[8] ?? -1
+    stats.eightViaRail = outcome.railContactBallIds?.includes(8) ?? false
+  }
+
+  // 开球事件：break 阶段结束的那一杆。8 号进袋重摆时 pocketed 不更新（myPotted=0），
+  // 但 8 号确实入袋——needsRerack 即视为开球进球 + 开球绝杀
+  if (prev.phase === 'break') {
+    if (myPotted > 0 || next.needsRerack) stats.breakPotted = true
+    if (next.needsRerack) stats.breakEight = true
+    stats.breakPottedCount += myPotted + (next.needsRerack ? 1 : 0)
+  }
+
+  if (foul) {
+    stats.fouls[me]++
+    stats.potRun[me] = 0
+  } else if (myPotted > 0) {
+    // 上一杆为得分杆（streak>0）则延续连击，否则新起点
+    stats.potRun[me] = prev.streak > 0 ? stats.potRun[me] + myPotted : myPotted
+    stats.maxPotRun[me] = Math.max(stats.maxPotRun[me], stats.potRun[me])
+  } else {
+    stats.potRun[me] = 0
+  }
+
+  stats.maxStreak[me] = Math.max(stats.maxStreak[me], next.streak)
+  const lead = next.scores[me] - next.scores[opp]
+  stats.minLead[me] = Math.min(stats.minLead[me], lead)
+  stats.maxLead[me] = Math.max(stats.maxLead[me], lead)
+}
+
+export interface MatchRecord {
+  date: string
+  mode: 'ai' | 'pvp'
+  difficulty: 'easy' | 'medium' | 'hard' | null
+  winner: 0 | 1 | null
+  scores: [number, number]
+  pocketedCounts: [number, number]
+  fouls: [number, number]
+  maxStreak: [number, number]
+  shots: number
+  shotsByPlayer: [number, number]  // 双方各自击球杆数（步步为营等分玩家判定用）
+  breakPotted: boolean
+  breakEight: boolean
+  maxPotRun: [number, number]
+  minLead: [number, number]
+  maxLead: [number, number]
+  bestShotScore: [number, number]
+  cuePocketed: [number, number]
+  breakPottedCount: number
+  maxShotPots: [number, number]
+  potShots: [number, number]
+  eightPocketIdx: number
+  eightViaRail: boolean
+}
+
+// 局末构建记录；now 可注入（测试用），默认为本地时间字符串
+export function buildMatchRecord(
+  state: GameState,
+  stats: MatchStats,
+  settings: { mode: 'ai' | 'pvp'; difficulty?: 'easy' | 'medium' | 'hard' | null },
+  now = new Date().toLocaleString('zh-CN', { hour12: false })
+): MatchRecord {
+  const pocketedCounts: [number, number] = [0, 0]
+  for (const id of state.pocketed) {
+    const g = ballGroup(id)
+    if (state.groups[0] === g) pocketedCounts[0]++
+    else if (state.groups[1] === g) pocketedCounts[1]++
+  }
+  return {
+    date: now,
+    mode: settings.mode,
+    difficulty: settings.difficulty ?? null,
+    winner: state.winner,
+    scores: state.scores,
+    pocketedCounts,
+    fouls: stats.fouls,
+    maxStreak: stats.maxStreak,
+    shots: stats.shots[0] + stats.shots[1],
+    shotsByPlayer: stats.shots,
+    breakPotted: stats.breakPotted,
+    breakEight: stats.breakEight,
+    maxPotRun: stats.maxPotRun,
+    minLead: stats.minLead,
+    maxLead: stats.maxLead,
+    bestShotScore: stats.bestShotScore,
+    cuePocketed: stats.cuePocketed,
+    breakPottedCount: stats.breakPottedCount,
+    maxShotPots: stats.maxShotPots,
+    potShots: stats.potShots,
+    eightPocketIdx: stats.eightPocketIdx,
+    eightViaRail: stats.eightViaRail
+  }
+}

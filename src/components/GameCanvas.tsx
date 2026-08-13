@@ -9,109 +9,243 @@ import type { PredictionResult } from '../game/prediction/trajectory'
 import type { Vec2 } from '../game/physics/vec'
 import { vDist, vNorm, vSub } from '../game/physics/vec'
 import type { SoundFX } from '../game/audio/sound'
+import { buildBallTexture, buildLightTable } from '../game/render/textures'
+import type { BallTexture } from '../game/render/textures'
 
 const MARGIN = 40
 
-const BALL_COLOR: Record<number, string> = {
-  0: '#f6f4ec',
-  1: '#f2c94c', 2: '#2d5fd0', 3: '#d63131', 4: '#7a3bd9',
-  5: '#ef7a26', 6: '#2e9e3f', 7: '#a03a2e', 8: '#1c1e22',
-  9: '#f2c94c', 10: '#2d5fd0', 11: '#d63131', 12: '#7a3bd9',
-  13: '#ef7a26', 14: '#2e9e3f', 15: '#a03a2e'
-}
-
-function isStripe(id: number): boolean {
-  return id >= 9 && id <= 15
-}
-
 export function drawTable(ctx: CanvasRenderingContext2D, table: TableGeom, w: number, h: number): void {
-  // 木框
-  ctx.fillStyle = '#5d3f24'
+  const fx = MARGIN
+  const fy = MARGIN
+  const fw = table.bounds.w
+  const fh = table.bounds.h
+  // 胡桃木外框（纵向渐变 + 框缘高光 + 内沿阴影）
+  const wood = ctx.createLinearGradient(0, 0, 0, h)
+  wood.addColorStop(0, '#7d5a36')
+  wood.addColorStop(0.5, '#5d3f24')
+  wood.addColorStop(1, '#452f1a')
+  ctx.fillStyle = wood
   ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = '#7a5533'
-  ctx.fillRect(6, 6, w - 12, h - 12)
-  // 呢面
-  ctx.fillStyle = '#2d6b3f'
-  ctx.fillRect(MARGIN, MARGIN, table.bounds.w, table.bounds.h)
-  // 库壁
-  ctx.strokeStyle = '#1e4d2c'
-  ctx.lineWidth = 10
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  for (const rail of table.rails) {
-    ctx.moveTo(MARGIN + rail.a.x, MARGIN + rail.a.y)
-    ctx.lineTo(MARGIN + rail.b.x, MARGIN + rail.b.y)
-  }
-  ctx.stroke()
-  // 袋口
+  ctx.strokeStyle = 'rgba(255, 230, 180, 0.13)'
+  ctx.lineWidth = 2
+  ctx.strokeRect(3, 3, w - 6, h - 6)
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)'
+  ctx.lineWidth = 5
+  ctx.strokeRect(fx - 7, fy - 7, fw + 14, fh + 14)
+  // 呢面：吊灯聚光径向渐变（中心亮、四角色）
+  const cx = fx + fw / 2
+  const cy = fy + fh / 2
+  const felt = ctx.createRadialGradient(cx, cy - 40, 60, cx, cy, 640)
+  felt.addColorStop(0, '#39875a')
+  felt.addColorStop(0.55, '#2b6c43')
+  felt.addColorStop(1, '#1a4529')
+  ctx.fillStyle = felt
+  ctx.fillRect(fx, fy, fw, fh)
+  // 袋口（垫在库壁之下）：黄铜外圈 + 黑洞 + 内沿暗角
   for (const p of table.pockets) {
-    ctx.fillStyle = '#0c0d0f'
+    const px = fx + p.pos.x
+    const py = fy + p.pos.y
+    ctx.fillStyle = '#7c5f2e'
     ctx.beginPath()
-    ctx.arc(MARGIN + p.pos.x, MARGIN + p.pos.y, p.radius * 0.72, 0, Math.PI * 2)
+    ctx.arc(px, py, p.radius * 0.86, 0, Math.PI * 2)
     ctx.fill()
+    ctx.fillStyle = '#0a0b0c'
+    ctx.beginPath()
+    ctx.arc(px, py, p.radius * 0.72, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(px, py, p.radius * 0.6, 0, Math.PI * 2)
+    ctx.stroke()
   }
-  // 开球线与摆位点
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+  // 库壁：胶边主体 + 上沿高光
+  ctx.lineCap = 'round'
+  for (const rail of table.rails) {
+    ctx.strokeStyle = '#143b24'
+    ctx.lineWidth = 12
+    ctx.beginPath()
+    ctx.moveTo(fx + rail.a.x, fy + rail.a.y)
+    ctx.lineTo(fx + rail.b.x, fy + rail.b.y)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(88, 176, 118, 0.32)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(fx + rail.a.x, fy + rail.a.y)
+    ctx.lineTo(fx + rail.b.x, fy + rail.b.y)
+    ctx.stroke()
+  }
+  ctx.lineCap = 'butt'
+  // 库边钻石点位（黄铜小方块，上下边各 6 颗跳开中袋，左右边各 3 颗）
+  ctx.fillStyle = '#d8b36a'
+  const diamond = (x: number, y: number) => {
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(Math.PI / 4)
+    ctx.fillRect(-3, -3, 6, 6)
+    ctx.restore()
+  }
+  for (let i = 1; i < 8; i++) {
+    if (i === 4) continue // 中袋位置无点位
+    diamond(fx + (fw * i) / 8, fy / 2 + 3)
+    diamond(fx + (fw * i) / 8, h - fy / 2 - 3)
+  }
+  for (let i = 1; i < 4; i++) {
+    diamond(fx / 2 + 3, fy + (fh * i) / 4)
+    diamond(w - fx / 2 - 3, fy + (fh * i) / 4)
+  }
+  // 开球线：球桌横向、开球端在左，headString 为 x 坐标，开球线是 x=headString 的竖直线
+  ctx.strokeStyle = 'rgba(236, 228, 208, 0.16)'
   ctx.lineWidth = 1
   ctx.setLineDash([4, 6])
   ctx.beginPath()
-  ctx.moveTo(MARGIN, MARGIN + table.headString)
-  ctx.lineTo(MARGIN + table.bounds.w, MARGIN + table.headString)
+  ctx.moveTo(fx + table.headString, fy)
+  ctx.lineTo(fx + table.headString, fy + fh)
   ctx.stroke()
   ctx.setLineDash([])
-  ctx.fillStyle = 'rgba(255,255,255,0.25)'
+  ctx.fillStyle = 'rgba(236, 228, 208, 0.3)'
   ctx.beginPath()
-  ctx.arc(MARGIN + table.footSpot.x, MARGIN + table.footSpot.y, 3, 0, Math.PI * 2)
+  ctx.arc(fx + table.footSpot.x, fy + table.footSpot.y, 3, 0, Math.PI * 2)
   ctx.fill()
+}
+
+// ---- 球面纹理映射渲染（业界标准正交投影逐像素球面采样）----
+// 纹理与光照表缓存：首次渲染时生成（依赖浏览器 canvas 绘制数字徽标）
+let ballTextures: BallTexture[] | null = null
+let lightTable: Float32Array | null = null
+
+const LIGHT_TBL = 64
+const LIGHT_HALF = LIGHT_TBL / 2
+const INV_2PI = 1 / (Math.PI * 2)
+const INV_PI = 1 / Math.PI
+
+function getBallTextures(): BallTexture[] {
+  if (!ballTextures) ballTextures = Array.from({ length: 16 }, (_, i) => buildBallTexture(i))
+  return ballTextures
+}
+
+function getLightTable(): Float32Array {
+  if (!lightTable) lightTable = buildLightTable(LIGHT_TBL)
+  return lightTable
 }
 
 // table 参数为后续任务预留（定位/辅助线需读取球桌几何），tsconfig 开启 noUnusedParameters，故以下划线开头
-export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: TableGeom): void {
+// dpr：devicePixelRatio——getImageData/putImageData 按设备像素寻址
+export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: TableGeom, dpr = 1): void {
   const x = MARGIN + ball.pos.x
   const y = MARGIN + ball.pos.y
   const r = ball.radius
-  const base = BALL_COLOR[ball.id] ?? '#ccc'
-  // 阴影
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'
+  const M = ball.rot
+  // 投影（柔和椭圆，略偏右下）
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)'
   ctx.beginPath()
-  ctx.arc(x + 2.5, y + 3.5, r, 0, Math.PI * 2)
+  ctx.ellipse(x + 2.5, y + 4, r, r * 0.9, 0, 0, Math.PI * 2)
   ctx.fill()
-  // 球体渐变
-  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r)
-  if (isStripe(ball.id)) {
-    g.addColorStop(0, '#ffffff')
-    g.addColorStop(0.45, '#ffffff')
-    g.addColorStop(0.5, base)
-    g.addColorStop(1, '#000000')
-  } else {
-    g.addColorStop(0, lighten(base))
-    g.addColorStop(0.7, base)
-    g.addColorStop(1, '#000000')
+
+  // 逐像素球面映射：屏幕像素 → 归一化 (rx,ry) → 视线分量 nz=√(1-rx²-ry²) →
+  // 世界方向 w=(rx,ry,nz) 经姿态转置（世界→体）得体方向 b →
+  // equirectangular 采样 (atan2(by,bx), acos(bz))，双线性插值，乘屏幕光照因子。
+  // 数字徽标/色带是球面纹理的一部分——随姿态连续投影，无平面贴花的跳变/翘开
+  const dev = Math.max(1, dpr)
+  const rd = r * dev
+  const pad = Math.ceil(dev)
+  const ox = Math.round(x * dev - rd - pad)
+  const oy = Math.round(y * dev - rd - pad)
+  const size = Math.ceil(rd * 2) + pad * 2
+  const img = ctx.getImageData(ox, oy, size, size)
+  const out = img.data
+  const tex = getBallTextures()[ball.id]
+  const td = tex.data
+  const tw = tex.w
+  const th = tex.h
+  const light = getLightTable()
+  const xDev = x * dev
+  const yDev = y * dev
+  for (let py = 0; py < size; py++) {
+    const dyDev = py + oy - yDev
+    for (let px = 0; px < size; px++) {
+      const dxDev = px + ox - xDev
+      const rx = dxDev / rd
+      const ry = dyDev / rd
+      const r2 = rx * rx + ry * ry
+      if (r2 > 1) continue // 圆外像素保持原样（不覆盖桌面）
+      const nz = Math.sqrt(1 - r2)
+      let bx: number, by: number, bz: number
+      if (M) {
+        bx = M[0] * rx + M[3] * ry + M[6] * nz
+        by = M[1] * rx + M[4] * ry + M[7] * nz
+        bz = M[2] * rx + M[5] * ry + M[8] * nz
+      } else {
+        bx = rx; by = ry; bz = nz
+      }
+      const uf = (Math.atan2(by, bx) * INV_2PI + 0.5) * tw
+      const vf = Math.acos(bz < -1 ? -1 : bz > 1 ? 1 : bz) * INV_PI * th
+      const u0 = (Math.floor(uf) + tw) % tw // u 方向环绕（经度无缝）
+      const v0 = Math.min(Math.floor(vf), th - 2)
+      const fu = uf - Math.floor(uf)
+      const fv = vf - Math.floor(vf)
+      const u1 = (u0 + 1) % tw
+      const v1 = v0 + 1
+      const i00 = (v0 * tw + u0) * 4
+      const i10 = (v0 * tw + u1) * 4
+      const i01 = (v1 * tw + u0) * 4
+      const i11 = (v1 * tw + u1) * 4
+      const w00 = (1 - fu) * (1 - fv)
+      const w10 = fu * (1 - fv)
+      const w01 = (1 - fu) * fv
+      const w11 = fu * fv
+      const cr = td[i00] * w00 + td[i10] * w10 + td[i01] * w01 + td[i11] * w11
+      const cg = td[i00 + 1] * w00 + td[i10 + 1] * w10 + td[i01 + 1] * w01 + td[i11 + 1] * w11
+      const cb = td[i00 + 2] * w00 + td[i10 + 2] * w10 + td[i01 + 2] * w01 + td[i11 + 2] * w11
+      // 屏幕光照（中心亮、边缘暗 + 高光 + 底部阴影）
+      let li = Math.round(LIGHT_HALF + rx * LIGHT_HALF)
+      let lj = Math.round(LIGHT_HALF + ry * LIGHT_HALF)
+      li = Math.min(LIGHT_TBL - 1, Math.max(0, li))
+      lj = Math.min(LIGHT_TBL - 1, Math.max(0, lj))
+      const lf = light[lj * LIGHT_TBL + li]
+      const di = (py * size + px) * 4
+      out[di] = cr * lf
+      out[di + 1] = cg * lf
+      out[di + 2] = cb * lf
+      out[di + 3] = 255
+    }
   }
-  ctx.fillStyle = g
+  ctx.putImageData(img, ox, oy)
+
+  // 白球麻点：6 个体轴标记点随姿态投影，转到背面（z≤0）即隐去（叠加在纹理球上）
+  if (ball.id === 0) {
+    const rot = (vx: number, vy: number, vz: number): [number, number, number] =>
+      M
+        ? [
+            M[0] * vx + M[1] * vy + M[2] * vz,
+            M[3] * vx + M[4] * vy + M[5] * vz,
+            M[6] * vx + M[7] * vy + M[8] * vz
+          ]
+        : [vx, vy, vz]
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.clip()
+    const dots = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const
+    for (const [vx, vy, vz] of dots) {
+      const [wx, wy, wz] = rot(vx, vy, vz)
+      if (wz <= 0.05) continue
+      ctx.fillStyle = `rgba(20, 22, 18, ${0.3 * wz})`
+      ctx.beginPath()
+      ctx.arc(x + wx * r, y + wy * r, r * 0.09 * (0.4 + 0.6 * wz), 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+
+  // 顶部高光（叠加在纹理球上）
+  const spec = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, 0, x - r * 0.38, y - r * 0.42, r * 0.52)
+  spec.addColorStop(0, 'rgba(255, 255, 255, 0.5)')
+  spec.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  ctx.fillStyle = spec
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
-  // 编号
-  if (ball.id !== 0) {
-    ctx.fillStyle = '#ffffff'
-    ctx.beginPath()
-    ctx.arc(x, y, r * 0.45, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#1c1e22'
-    ctx.font = `bold ${Math.round(r * 0.62)}px Arial`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(String(ball.id), x, y + 1)
-  }
-}
-
-function lighten(hex: string): string {
-  const n = parseInt(hex.slice(1), 16)
-  const r = Math.min(255, ((n >> 16) & 255) + 90)
-  const g = Math.min(255, ((n >> 8) & 255) + 90)
-  const b = Math.min(255, (n & 255) + 90)
-  return `rgb(${r},${g},${b})`
 }
 
 // ---- 预瞄线绘制 ----
@@ -123,21 +257,20 @@ export function drawPrediction(
 ): void {
   if (!pred) return
   const off = (p: { x: number; y: number }) => ({ x: MARGIN + p.x, y: MARGIN + p.y })
-  ctx.lineWidth = 2
   ctx.setLineDash([8, 6])
-  // 瞄准线（白）
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)'
+  // 瞄准线（米白）
+  ctx.lineWidth = 2
+  ctx.strokeStyle = 'rgba(240, 232, 210, 0.9)'
   strokePoly(ctx, [pred.aimStart, pred.aimEnd].map(off))
-  // 目标球轨迹（橙）
-  ctx.strokeStyle = 'rgba(255,140,40,0.9)'
+  // 目标球轨迹（琥珀，细线低透明，弱化存在感）
+  ctx.lineWidth = 1
+  ctx.strokeStyle = 'rgba(255, 176, 84, 0.45)'
   strokePoly(ctx, pred.targetPath.map(off))
-  // 白球偏转（青）
-  ctx.strokeStyle = 'rgba(70,200,220,0.9)'
-  strokePoly(ctx, pred.cuePath.map(off))
   ctx.setLineDash([])
-  // 进袋高亮
+  ctx.lineWidth = 2
+  // 进袋高亮（黄铜圈）
   if (pred.targetPocket) {
-    ctx.strokeStyle = 'rgba(255,220,60,0.95)'
+    ctx.strokeStyle = 'rgba(236, 212, 155, 0.95)'
     ctx.lineWidth = 3
     const p = off(pred.targetPocket.pos)
     ctx.beginPath()
@@ -145,11 +278,20 @@ export function drawPrediction(
     ctx.stroke()
     ctx.lineWidth = 2
   }
-  // 力度指示
-  ctx.fillStyle = 'rgba(255,255,255,0.9)'
-  ctx.font = '12px Arial'
-  ctx.textAlign = 'left'
-  ctx.fillText(`力度 ${Math.round(power * 100)}%`, 12, 22)
+  // 力度指示（左上角小胶囊）
+  const label = `力度 ${Math.round(power * 100)}%`
+  ctx.font = '600 12px "Segoe UI", "Microsoft YaHei", sans-serif'
+  ctx.fillStyle = 'rgba(12, 14, 11, 0.72)'
+  ctx.beginPath()
+  ctx.roundRect(60, 8, 76, 22, 11)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(201, 165, 92, 0.35)'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.fillStyle = 'rgba(236, 212, 155, 0.92)'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(label, 98, 19)
 }
 
 function strokePoly(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[]): void {
@@ -159,6 +301,50 @@ function strokePoly(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
   ctx.stroke()
 }
+
+// ---- 击球杆 ----
+const CUE_LEN = 330
+// 拉杆距离：随力度加大，出杆动画以此为起点
+export function cuePullBack(power: number): number {
+  return 14 + power * 70
+}
+
+// 以白球为原点、击球方向为 +x 绘制球杆（杆头细、后把粗的木纹梯形杆身 + 铜箍 + 皮头）
+export function drawCueStick(ctx: CanvasRenderingContext2D, cuePos: Vec2, dir: Vec2, pullBack: number, ballR: number, alpha = 1): void {
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.translate(MARGIN + cuePos.x, MARGIN + cuePos.y)
+  ctx.rotate(Math.atan2(dir.y, dir.x))
+  const tip = -(ballR + 5 + pullBack) // 皮头最前端（靠近白球一侧）
+  const butt = tip - CUE_LEN
+  // 杆身木质渐变（梯形：头 2.6px 半宽，尾 5.4px 半宽）
+  const grad = ctx.createLinearGradient(tip, 0, butt, 0)
+  grad.addColorStop(0, '#e0b984')
+  grad.addColorStop(0.55, '#b98a52')
+  grad.addColorStop(1, '#6b4226')
+  ctx.fillStyle = grad
+  ctx.beginPath()
+  ctx.moveTo(tip, -2.6)
+  ctx.lineTo(butt, -5.4)
+  ctx.lineTo(butt, 5.4)
+  ctx.lineTo(tip, 2.6)
+  ctx.closePath()
+  ctx.fill()
+  // 后把深色缠线段
+  ctx.fillStyle = 'rgba(43, 26, 14, 0.85)'
+  ctx.fillRect(butt, -5.4, 96, 10.8)
+  ctx.fillStyle = 'rgba(216, 179, 106, 0.5)'
+  ctx.fillRect(butt + 96, -5, 3, 10)
+  // 铜箍与皮头
+  ctx.fillStyle = '#e8dcc2'
+  ctx.fillRect(tip - 9, -2.9, 9, 5.8)
+  ctx.fillStyle = '#3a6bd0'
+  ctx.fillRect(tip - 12, -2.6, 3.2, 5.2)
+  ctx.restore()
+}
+
+// 出杆动画时长（ms）：杆头从拉杆位置加速冲向白球
+const STRIKE_MS = 130
 
 interface GameCanvasProps {
   sim: Simulation
@@ -177,6 +363,8 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
+  // 出杆动画：fire 时记录方向/力度/时刻/白球位置，loop 里按 STRIKE_MS 加速收杆后清除
+  const cueAnimRef = useRef<{ dir: Vec2; power: number; t0: number; pos: Vec2 } | null>(null)
   const shotFiredRef = useRef(false)
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
@@ -220,6 +408,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       predRef.current = null
       return
     }
+    cueAnimRef.current = { dir: aim.dir, power: aim.power, t0: performance.now(), pos: { ...sim.balls[0].pos } }
     shoot(sim, aim.dir, aim.power)
     aimRef.current = null
     predRef.current = null
@@ -339,7 +528,8 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
         onWheel({ deltaY: 50, preventDefault: () => {} } as WheelEvent)
       }
     }
-    canvas.addEventListener('mousemove', onMove)
+    // mousemove 挂 window：拖拽加力时鼠标可移出台面/画布范围，力度随距离继续累积（上限 100%）
+    window.addEventListener('mousemove', onMove)
     canvas.addEventListener('mousedown', onDown)
     window.addEventListener('mouseup', onUp)
     canvas.addEventListener('click', onClick)
@@ -369,25 +559,49 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       }
       if (wasActive && !sim.shotActive && shotFiredRef.current) {
         shotFiredRef.current = false
-        const pocketedIds = sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId)
+        // 统计扩展：从事件流组装袋口索引与碰库球集合（8 号进袋方式/翻袋绝杀等成就判定）
+        const pocketedPockets: Record<number, number> = {}
+        for (const e of sim.events) {
+          if (e.type === 'pocket' && e.pocketIndex !== undefined) pocketedPockets[e.ballId] = e.pocketIndex
+        }
+        const railContactBallIds = sim.events.filter((e) => e.type === 'rail').map((e) => e.ballId)
         onShotResolved({
           firstContactId: sim.firstContactId,
           railContact: sim.anyRailContact,
-          pocketedIds
+          pocketedIds: sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId),
+          pocketedPockets,
+          railContactBallIds
         })
       }
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
       for (const b of sim.balls) {
-        if (b.inPlay) drawBall(ctx, b, sim.table)
+        if (b.inPlay) drawBall(ctx, b, sim.table, dpr)
       }
-      if (sim.balls[0].inPlay) drawPrediction(ctx, predRef.current, sim.table, aimRef.current?.power ?? 0)
+      const cueBall = sim.balls[0]
+      if (cueBall.inPlay) drawPrediction(ctx, predRef.current, sim.table, aimRef.current?.power ?? 0)
+      // 击球杆：瞄准中随力度拉杆；出杆后按 STRIKE_MS 加速收杆
+      const cueAnim = cueAnimRef.current
+      if (
+        cueBall.inPlay && !sim.shotActive && !placingRef.current &&
+        aimRef.current && aimRef.current.power > 0.02 && enabledRef.current
+      ) {
+        drawCueStick(ctx, cueBall.pos, aimRef.current.dir, cuePullBack(aimRef.current.power), cueBall.radius)
+      } else if (cueAnim) {
+        const k = (now - cueAnim.t0) / STRIKE_MS
+        if (k >= 1) {
+          cueAnimRef.current = null
+        } else {
+          // 加速收杆：pullBack 随 1-k² 收进，杆头末段加速触球；位置取击球瞬间快照（白球已滚离）
+          drawCueStick(ctx, cueAnim.pos, cueAnim.dir, cuePullBack(cueAnim.power) * (1 - k * k), cueBall.radius)
+        }
+      }
       raf = requestAnimationFrame(loop)
     }
     raf = requestAnimationFrame(loop)
     return () => {
       cancelAnimationFrame(raf)
-      canvas.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mousemove', onMove)
       canvas.removeEventListener('mousedown', onDown)
       window.removeEventListener('mouseup', onUp)
       canvas.removeEventListener('click', onClick)

@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest'
+import { applyShot, createGame } from '../rules/eightball'
+import type { GameState, ShotOutcome } from '../rules/eightball'
+import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './match'
+
+const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
+  firstContactId: 1, railContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], ...over
+})
+
+describe('accumulateMatchStats', () => {
+  it('空统计初始为零', () => {
+    const s = emptyMatchStats()
+    expect(s.fouls).toEqual([0, 0])
+    expect(s.shots).toEqual([0, 0])
+    expect(s.maxStreak).toEqual([0, 0])
+    expect(s.maxPotRun).toEqual([0, 0])
+  })
+
+  it('进球：shots 累计、potRun 建立、maxPotRun 更新', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [1] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.shots[0]).toBe(1)
+    expect(stats.potRun[0]).toBe(1)
+    expect(stats.maxPotRun[0]).toBe(1)
+    expect(stats.maxStreak[0]).toBe(1)
+    expect(stats.fouls[0]).toBe(0)
+  })
+
+  it('连杆：连续得分杆 potRun 累加', () => {
+    const stats = emptyMatchStats()
+    let prev = createGame('ai')
+    let next = applyShot(prev, shot({ pocketedIds: [1] }))
+    accumulateMatchStats(stats, prev, next)
+    prev = next
+    next = applyShot(prev, shot({ pocketedIds: [2] })) // 同方继续击球（streak=2）
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.potRun[0]).toBe(2)
+    expect(stats.maxPotRun[0]).toBe(2)
+    expect(stats.maxStreak[0]).toBe(2)
+  })
+
+  it('犯规：fouls 累计、potRun 重置', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ firstContactId: null })) // 未碰球犯规
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.fouls[0]).toBe(1)
+    expect(stats.potRun[0]).toBe(0)
+  })
+
+  it('换手（未进球）potRun 重置', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.potRun[0]).toBe(0)
+    expect(stats.shots[0]).toBe(1)
+  })
+
+  it('开球进球：breakPotted 置位', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [3] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.breakPotted).toBe(true)
+    expect(stats.breakEight).toBe(false)
+  })
+
+  it('开球 8 号进袋：breakEight 置位（重摆不犯规）', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [8] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.breakEight).toBe(true)
+    expect(stats.breakPotted).toBe(true)
+    expect(stats.fouls[0]).toBe(0)
+    expect(stats.shots[0]).toBe(1)
+  })
+
+  it('双方击球统计互不混淆', () => {
+    const stats = emptyMatchStats()
+    let prev = createGame('ai')
+    // 玩家 0 未进球（换手给玩家 1）
+    let next = applyShot(prev, shot({ pocketedIds: [] }))
+    accumulateMatchStats(stats, prev, next)
+    // 玩家 1（AI）进球
+    prev = next
+    next = applyShot(prev, shot({ pocketedIds: [9] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.shots).toEqual([1, 1])
+    expect(stats.maxStreak).toEqual([0, 1])
+    expect(stats.potRun).toEqual([0, 1])
+    expect(stats.fouls).toEqual([0, 0])
+  })
+
+  it('单杆最高得分：进球 100、连杆第二杆 150', () => {
+    const stats = emptyMatchStats()
+    let prev = createGame('ai')
+    let next = applyShot(prev, shot({ pocketedIds: [1] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.bestShotScore[0]).toBe(100)
+    prev = next
+    next = applyShot(prev, shot({ pocketedIds: [2] })) // 连杆 ×2：+150
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.bestShotScore[0]).toBe(150)
+  })
+
+  it('白球落袋：cuePocketed 累计', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [0, 1] })) // 白球与 1 号同进（犯规）
+    accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [0, 1] }))
+    expect(stats.cuePocketed[0]).toBe(1)
+  })
+
+  it('开球进球数：breakPottedCount 累计', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [1, 2] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.breakPottedCount).toBe(2)
+  })
+
+  it('开球 8 号进袋重摆：breakPottedCount 计 1', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [8] }))
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.breakPottedCount).toBe(1)
+  })
+
+  it('单杆最大进球与进球杆数', () => {
+    const stats = emptyMatchStats()
+    let prev = createGame('ai')
+    let next = applyShot(prev, shot({ pocketedIds: [1, 2] })) // 一杆双响
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.maxShotPots[0]).toBe(2)
+    expect(stats.potShots[0]).toBe(1)
+    prev = next
+    next = applyShot(prev, shot({ pocketedIds: [] })) // 未进球换手
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.potShots[0]).toBe(1)
+  })
+
+  it('8 号进袋方式：袋口索引与翻袋标记', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [8], pocketedPockets: { 8: 3 }, railContactBallIds: [8, 5] }))
+    accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [8], pocketedPockets: { 8: 3 }, railContactBallIds: [8, 5] }))
+    expect(stats.eightPocketIdx).toBe(3)
+    expect(stats.eightViaRail).toBe(true)
+  })
+
+  it('8 号直射进袋：eightViaRail 为 false', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [8], pocketedPockets: { 8: 0 } }))
+    accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [8], pocketedPockets: { 8: 0 } }))
+    expect(stats.eightPocketIdx).toBe(0)
+    expect(stats.eightViaRail).toBe(false)
+  })
+
+  it('翻盘记录：落后分差反映在 minLead', () => {
+    const stats = emptyMatchStats()
+    let prev = createGame('ai')
+    // 玩家 0 犯规（首碰 null）→ 玩家 1 合法连进两杆（首碰花色球，+250）→ 换手 →
+    // 玩家 0 在落后 150 时进球追分
+    let next = applyShot(prev, shot({ firstContactId: null }))
+    accumulateMatchStats(stats, prev, next)
+    prev = next
+    next = applyShot(prev, shot({ firstContactId: 9, pocketedIds: [9] }))
+    accumulateMatchStats(stats, prev, next)
+    prev = next
+    next = applyShot(prev, shot({ firstContactId: 10, pocketedIds: [10] }))
+    accumulateMatchStats(stats, prev, next)
+    prev = next
+    next = applyShot(prev, shot({ firstContactId: 10 })) // 玩家 1 未进球，换手回玩家 0
+    accumulateMatchStats(stats, prev, next)
+    prev = next
+    next = applyShot(prev, shot({ firstContactId: 1, pocketedIds: [1] })) // 玩家 0 落后时进球追分
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.minLead[0]).toBe(-150)
+    expect(stats.maxLead[0]).toBe(0)
+    expect(stats.fouls).toEqual([1, 0])
+  })
+})
+
+describe('buildMatchRecord', () => {
+  it('构建完整对局记录（含日期与胜负）', () => {
+    // 玩家 0（全色）清台获胜：pocketed 含全部 7 颗全色球
+    const stats = emptyMatchStats()
+    const over: GameState = {
+      ...createGame('ai'),
+      phase: 'game-over', winner: 0, scores: [450, 200], message: '获胜',
+      groups: ['solid', 'stripe'],
+      pocketed: [1, 2, 3, 4, 5, 6, 7]
+    }
+    const record = buildMatchRecord(over, stats, { mode: 'ai', difficulty: 'hard' }, '2026-08-13 16:52')
+    expect(record.date).toBe('2026-08-13 16:52')
+    expect(record.mode).toBe('ai')
+    expect(record.difficulty).toBe('hard')
+    expect(record.winner).toBe(0)
+    expect(record.scores).toEqual([450, 200])
+    expect(record.pocketedCounts).toEqual([7, 0])
+  })
+
+  it('PvP 模式 difficulty 为 null', () => {
+    const over: GameState = { ...createGame('pvp'), phase: 'game-over', winner: 1, scores: [0, 150], message: 'x' }
+    const record = buildMatchRecord(over, emptyMatchStats(), { mode: 'pvp' }, '2026-08-13 16:52')
+    expect(record.mode).toBe('pvp')
+    expect(record.difficulty).toBeNull()
+  })
+})

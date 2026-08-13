@@ -2,23 +2,40 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import GameCanvas from './components/GameCanvas'
 import HUD from './components/HUD'
 import Menu from './components/Menu'
+import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
 import { createTable, rackBalls } from './game/table'
 import { applyShot, confirmCuePlaced, countRemaining, createGame } from './game/rules/eightball'
 import type { GameState, ShotOutcome } from './game/rules/eightball'
-import { chooseAIShot } from './game/ai/aiPlayer'
+import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
+import type { Difficulty } from './game/ai/aiPlayer'
+import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './game/stats/match'
+import type { MatchStats } from './game/stats/match'
+import { applyRecord, loadStats, saveStats } from './game/stats/storage'
 
 const table = createTable()
+
+// AI 思考时间按难度递增：简单少想（易失误）、困难多想（走位/防守搜索量大，决策更准）
+const AI_THINK_MS: Record<Difficulty, number> = { easy: 600, medium: 900, hard: 1400 }
 
 export default function App() {
   const [screen, setScreen] = useState<'menu' | 'game'>('menu')
   const [settings, setSettings] = useState<Settings>({ mode: 'ai', difficulty: 'medium', control: 'drag', sound: true })
   const [gameState, setGameState] = useState<GameState>(() => createGame('ai'))
+  const [statsOpen, setStatsOpen] = useState(false)
   // 初始 sim 仅占位：挂载时 screen='menu' 不会渲染到画布，startGame 时会重建
   const simRef = useRef(createSimulation(rackBalls(table), table))
   const soundRef = useRef(new SoundFX())
+  // 本局统计与落库标记：局末（game-over）时写入 localStorage 并判定成就
+  const statsRef = useRef<MatchStats>(emptyMatchStats())
+  const recordedRef = useRef(false)
+  // gameState 同步 ref：onShotResolved 需读取"applyShot 前的状态"做统计累计
+  const gameStateRef = useRef(gameState)
+  useEffect(() => {
+    gameStateRef.current = gameState
+  }, [gameState])
 
   useEffect(() => {
     soundRef.current.enabled = settings.sound
@@ -27,6 +44,8 @@ export default function App() {
   const resetGame = useCallback(() => {
     simRef.current = createSimulation(rackBalls(table), table)
     // 新 sim 的 shotActive=true 由引擎空闲自停处理（GameCanvas 首帧即停），无需手动复位
+    statsRef.current = emptyMatchStats()
+    recordedRef.current = false
     setGameState(createGame(settings.mode))
   }, [settings.mode])
 
@@ -34,6 +53,8 @@ export default function App() {
     setSettings(s)
     setGameState(createGame(s.mode))
     simRef.current = createSimulation(rackBalls(table), table)
+    statsRef.current = emptyMatchStats()
+    recordedRef.current = false
     setScreen('game')
   }
 
@@ -42,8 +63,21 @@ export default function App() {
     if (outcome.pocketedIds.includes(0)) {
       simRef.current.balls[0].inPlay = false
     }
-    setGameState((prev) => applyShot(prev, outcome))
+    const prev = gameStateRef.current
+    const next = applyShot(prev, outcome)
+    accumulateMatchStats(statsRef.current, prev, next, outcome)
+    gameStateRef.current = next
+    setGameState(next)
   }, [])
+
+  // 局末落库：构建对局记录 → 追加历史/更新累计/判定成就 → 持久化
+  useEffect(() => {
+    if (gameState.phase !== 'game-over' || recordedRef.current) return
+    recordedRef.current = true
+    const record = buildMatchRecord(gameState, statsRef.current, settings)
+    const { data } = applyRecord(loadStats(), record)
+    saveStats(data)
+  }, [gameState, settings])
 
   const onCuePlaced = useCallback(() => {
     setGameState((prev) => confirmCuePlaced(prev))
@@ -88,10 +122,13 @@ export default function App() {
         if (!placed) console.warn('AI 自由球摆放全部失败，保持白球离桌')
         onCuePlaced()
       } else {
-        const shot = chooseAIShot(cue.pos, sim.balls, table, group, settings.difficulty)
+        // 开球走专门策略（炸散球堆 + 全力），常规击球走 AI 决策
+        const shot = gameState.phase === 'break'
+          ? chooseBreakShot(table)
+          : chooseAIShot(cue.pos, sim.balls, table, group, settings.difficulty)
         shoot(sim, shot.dir, shot.power)
       }
-    }, 900)
+    }, AI_THINK_MS[settings.difficulty])
     return () => clearTimeout(timer)
   }, [screen, settings.mode, settings.difficulty, gameState])
 
@@ -102,16 +139,24 @@ export default function App() {
     !gameState.needsRerack &&
     (settings.mode === 'pvp' || gameState.currentPlayer === 0)
 
+  const panel = statsOpen && <StatsPanel onClose={() => setStatsOpen(false)} />
   if (screen === 'menu') {
     return (
       <div className="app">
-        <Menu onStart={startGame} />
+        <Menu onStart={startGame} onStats={() => setStatsOpen(true)} />
+        {panel}
       </div>
     )
   }
   return (
     <div className="app">
-      <HUD gameState={gameState} settings={settings} onRestart={resetGame} onMenu={() => setScreen('menu')} />
+      <HUD
+        gameState={gameState}
+        settings={settings}
+        onRestart={resetGame}
+        onMenu={() => setScreen('menu')}
+        onStats={() => setStatsOpen(true)}
+      />
       <GameCanvas
         sim={simRef.current}
         controlMode={settings.control}
@@ -123,6 +168,7 @@ export default function App() {
         onCuePlaced={onCuePlaced}
         sound={soundRef.current}
       />
+      {panel}
     </div>
   )
 }

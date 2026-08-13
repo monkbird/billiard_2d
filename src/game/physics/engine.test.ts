@@ -19,7 +19,7 @@ function runUntilSettled(sim: ReturnType<typeof createSimulation>, maxSteps = 20
 
 describe('球-球碰撞', () => {
   it('正碰：白球把速度传给目标球', () => {
-    const sim = createSimulation([ball(0, 100, 100, 100, 0), ball(1, 128, 100, 0, 0)], table)
+    const sim = createSimulation([ball(0, 100, 100, 100, 0), ball(1, 126, 100, 0, 0)], table) // 目标球在 2R=26 处
     stepSimulation(sim, 1 / 60)
     const [cue, t1] = sim.balls
     expect(t1.vel.x).toBeGreaterThan(85)      // ~97.5
@@ -60,6 +60,38 @@ describe('摩擦与停球', () => {
   })
 })
 
+describe('无滑滚动姿态', () => {
+  it('转角 = 行程/R，球面极点倒向运动方向', () => {
+    const sim = createSimulation([ball(1, 100, 100, 300, 0)], table)
+    stepSimulation(sim, 1 / 60)
+    const b = sim.balls[0]
+    expect(b.rot).toBeDefined()
+    const m = b.rot!
+    // 体向量 ẑ（球面极点）经姿态矩阵的像为第 3 列 (m[2], m[5], m[8])
+    const ang = vDist(b.pos, { x: 100, y: 100 }) / BALL_RADIUS
+    expect(m[2]).toBeCloseTo(Math.sin(ang), 6) // 向 +x（运动方向）倾倒
+    expect(m[5]).toBeCloseTo(0, 6)
+    expect(m[8]).toBeCloseTo(Math.cos(ang), 6)
+  })
+
+  it('滚动一段距离后转角与累计行程一致（无滑条件）', () => {
+    const sim = createSimulation([ball(1, 100, 100, 300, 0)], table)
+    let traveled = 0
+    let prev = { x: 100, y: 100 }
+    for (let i = 0; i < 30; i++) {
+      stepSimulation(sim, 1 / 60)
+      traveled += vDist(sim.balls[0].pos, prev)
+      prev = { ...sim.balls[0].pos }
+    }
+    const m = sim.balls[0].rot!
+    // 沿 +x 纯滚动：姿态矩阵即绕 ŷ 的旋转，直接校验无滑转角
+    const ang = traveled / BALL_RADIUS
+    expect(m[2]).toBeCloseTo(Math.sin(ang), 3)
+    expect(m[8]).toBeCloseTo(Math.cos(ang), 3)
+    expect(m[4]).toBeCloseTo(1, 6)
+  })
+})
+
 describe('袋口', () => {
   it('滚向角袋的球掉袋并产生事件', () => {
     const sim = createSimulation([ball(1, 890, 440, 60, 60)], table)
@@ -67,6 +99,20 @@ describe('袋口', () => {
     const b = sim.balls[0]
     expect(b.inPlay).toBe(false)
     expect(sim.events.some((e) => e.type === 'pocket' && e.ballId === 1)).toBe(true)
+  })
+
+  it('pocket 事件携带袋口索引（右下角袋 = 3）', () => {
+    const sim = createSimulation([ball(1, 890, 440, 60, 60)], table)
+    runUntilSettled(sim)
+    const ev = sim.events.find((e) => e.type === 'pocket' && e.ballId === 1)
+    expect(ev?.pocketIndex).toBe(3)
+  })
+
+  it('pocket 事件携带袋口索引（上中袋 = 4）', () => {
+    const sim = createSimulation([ball(1, 450, 20, 0, -200)], table)
+    runUntilSettled(sim)
+    const ev = sim.events.find((e) => e.type === 'pocket' && e.ballId === 1)
+    expect(ev?.pocketIndex).toBe(4)
   })
 })
 

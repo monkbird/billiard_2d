@@ -44,11 +44,14 @@ export function rayCircleHit(p: Vec2, d: Vec2, c: Vec2, r: number): number | nul
   const m = vSub(p, c)
   const b = vDot(m, d)
   const disc = b * b - (vDot(m, m) - r * r)
-  if (disc < 0) return null
-  const t = -b - Math.sqrt(disc)
-  if (t >= 0) return t
+  // 仅微小负 disc（相切边界的浮点噪声）按 0 处理；明显为负 = 射线不穿圆
+  if (disc < -1e-9) return null
+  const discSq = Math.max(0, disc)
+  const t = -b - Math.sqrt(discSq)
+  // 容差：相切边界浮点噪声使 t 微负（如 -1e-14），视为 0 截断
+  if (t >= -1e-6) return Math.max(0, t)
   // 起点在圆内时小根为负（入口在射线背后），回退到出口交点（大根）
-  const t2 = -b + Math.sqrt(disc)
+  const t2 = -b + Math.sqrt(discSq)
   return t2 >= 0 ? t2 : null
 }
 
