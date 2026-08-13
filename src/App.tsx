@@ -77,12 +77,20 @@ export default function App() {
   const handlePeerMsg = useCallback((m: PeerMsg) => {
     if (m.type === 'shot') {
       // host 权威：远端击球输入直接驱动本地物理
+      // 守卫：本地 sim 尚有飞行中的球时拒绝注入——shoot 会清空 events，
+      // 失步 guest 的击球会吞掉飞行中这杆的进袋记录、导致 host 结算缺袋
+      if (simRef.current.shotActive) return
       shoot(simRef.current, m.dir, m.power)
     } else if (m.type === 'place-cue') {
       placeCueBall(simRef.current, m.pos, 'free')
       setGameState((prev) => confirmCuePlaced(prev))
     } else if (m.type === 'hello') {
-      // 对方（guest）连接/重连成功：重发权威状态恢复对局
+      // 仅 host 处理 hello（服务器在 join 成功时只向 host 通知；guest 收到 host 的 hello 应忽略，
+      // 否则会反向回发 state 造成对局状态被 guest 覆盖）
+      if (onlineRef.current?.role !== 'host') return
+      // 重连成功：复位 peerLeft 解除 host 输入锁（否则双方永久互等）
+      setOnline((o) => o && { ...o, peerLeft: false })
+      // 重发权威状态恢复对局
       onlineRef.current?.net.sendPeer({
         type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
       })
@@ -108,6 +116,10 @@ export default function App() {
       onState: (s) => {
         // host 权威状态覆盖本地
         simRef.current.balls = s.balls.map((b) => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } }))
+        // 复位本地 sim 运行状态：state 到达即对局已收敛。不清 shotActive 的话，guest 乐观模拟
+        // 的半程 events 会在停稳后触发虚假 onShotResolved，对已含 host 结算的 gameState 二次 applyShot
+        simRef.current.shotActive = false
+        simRef.current.events = []
         setGameState(s.gameState)
         setOnline((o) => o && { ...o, peerLeft: false })
       },
