@@ -41,6 +41,7 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
             send(ws, { type: 'room-not-found' })
             break
           }
+          if (ws === r.host) break // host 不能加入自己的房间
           if (r.guest && r.guest !== ws) {
             send(ws, { type: 'room-full' })
             break
@@ -65,6 +66,7 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
         case 'relay': {
           const r = rooms.get(msg.room)
           if (!r) break
+          if (ws !== r.host && ws !== r.guest) break // 非成员忽略，防止注入
           const target = ws === r.host ? r.guest : r.host
           if (target && target.readyState === target.OPEN) target.send(JSON.stringify({ type: 'peer', payload: msg.payload }))
           break

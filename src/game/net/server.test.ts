@@ -133,4 +133,46 @@ describe('ws 服务器', () => {
     await closed
     guest.close()
   })
+
+  it('relay 非成员：非成员发 relay 不转发，成员间中继不受影响', async () => {
+    server = await startServer({ port: 0 })
+    const url = `ws://127.0.0.1:${server.wss.address().port}`
+    const host = await client(url)
+    const created = once(host, 'room-created')
+    send(host, { type: 'create-room' })
+    const { room } = await created
+    const guest = await client(url)
+    const joined = once(guest, 'room-joined')
+    send(guest, { type: 'join-room', room })
+    await joined
+    const stranger = await client(url)
+    const hostGot = once(host, 'peer')
+    send(stranger, { type: 'relay', room, payload: { type: 'hello', role: 'hacker' } })
+    const received = await Promise.race([
+      hostGot,
+      new Promise((resolve) => setTimeout(() => resolve(null), 300))
+    ])
+    expect(received).toBeNull()
+    const hostGot2 = once(host, 'peer')
+    send(guest, { type: 'relay', room, payload: { type: 'hello', role: 'guest' } })
+    expect((await hostGot2).payload.type).toBe('hello')
+    host.close(); guest.close(); stranger.close()
+  })
+
+  it('join-room host 自身：host 加入自己房间不占 guest 槽，真实 guest 仍可加入', async () => {
+    server = await startServer({ port: 0 })
+    const url = `ws://127.0.0.1:${server.wss.address().port}`
+    const host = await client(url)
+    const created = once(host, 'room-created')
+    send(host, { type: 'create-room' })
+    const { room } = await created
+    send(host, { type: 'join-room', room })
+    const guest = await client(url)
+    const joined = once(guest, 'room-joined')
+    send(guest, { type: 'join-room', room })
+    const m = await joined
+    expect(m.room).toBe(room)
+    expect(typeof m.token).toBe('string')
+    host.close(); guest.close()
+  })
 })
