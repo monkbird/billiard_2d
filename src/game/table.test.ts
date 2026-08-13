@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import { createTable, rackBalls } from './table'
+import { ballGroup } from './types'
+import { BALL_RADIUS, TABLE_W, TABLE_H } from './physics/constants'
+import { vDist } from './physics/vec'
+
+describe('createTable', () => {
+  const table = createTable()
+
+  it('尺寸与袋口', () => {
+    expect(table.bounds).toEqual({ x: 0, y: 0, w: TABLE_W, h: TABLE_H })
+    expect(table.pockets).toHaveLength(6)
+    // 左右中袋在长边中点
+    expect(table.pockets.some((p) => Math.abs(p.pos.x + 16) < 1 && Math.abs(p.pos.y - TABLE_H / 2) < 1)).toBe(true)
+    expect(table.pockets.some((p) => Math.abs(p.pos.x - (TABLE_W + 16)) < 1 && Math.abs(p.pos.y - TABLE_H / 2) < 1)).toBe(true)
+  })
+
+  it('库壁共 6 段且全部落在边界上', () => {
+    expect(table.rails).toHaveLength(6)
+    for (const rail of table.rails) {
+      const onBoundary = rail.a.x === 0 || rail.a.x === TABLE_W || rail.a.y === 0 || rail.a.y === TABLE_H
+      expect(onBoundary).toBe(true)
+    }
+  })
+
+  it('开球点与开球线', () => {
+    expect(table.headSpot).toEqual({ x: TABLE_W / 2, y: TABLE_H / 4 })
+    expect(table.footSpot).toEqual({ x: TABLE_W / 2, y: (3 * TABLE_H) / 4 })
+    expect(table.headString).toBe(TABLE_H / 4)
+  })
+})
+
+describe('rackBalls', () => {
+  const table = createTable()
+  const balls = rackBalls(table)
+
+  it('共 16 球且全部在台面上', () => {
+    expect(balls).toHaveLength(16)
+    expect(balls.every((b) => b.inPlay)).toBe(true)
+  })
+
+  it('1 号球在摆位顶点，8 号在第三排中间', () => {
+    const one = balls.find((b) => b.id === 1)!
+    expect(one.pos.x).toBeCloseTo(table.footSpot.x, 6)
+    expect(one.pos.y).toBeCloseTo(table.footSpot.y, 6)
+    const eight = balls.find((b) => b.id === 8)!
+    const dy = (BALL_RADIUS * 2 + 0.2) * Math.sin(Math.PI / 3)
+    expect(eight.pos.x).toBeCloseTo(table.footSpot.x, 6)
+    expect(eight.pos.y).toBeCloseTo(table.footSpot.y + 2 * dy, 6)
+  })
+
+  it('球两两不重叠且不越界', () => {
+    for (let i = 0; i < balls.length; i++) {
+      for (let j = i + 1; j < balls.length; j++) {
+        expect(vDist(balls[i].pos, balls[j].pos)).toBeGreaterThanOrEqual(2 * BALL_RADIUS - 0.01)
+      }
+      const b = balls[i]
+      expect(b.pos.x).toBeGreaterThanOrEqual(BALL_RADIUS - 0.01)
+      expect(b.pos.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 0.01)
+      expect(b.pos.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.01)
+      expect(b.pos.y).toBeLessThanOrEqual(TABLE_H - BALL_RADIUS + 0.01)
+    }
+  })
+
+  it('白球在开球点', () => {
+    const cue = balls.find((b) => b.id === 0)!
+    expect(cue.pos).toEqual(table.headSpot)
+  })
+})
+
+describe('ballGroup', () => {
+  it('分类正确', () => {
+    expect(ballGroup(0)).toBe('cue')
+    expect(ballGroup(8)).toBe('eight')
+    expect(ballGroup(3)).toBe('solid')
+    expect(ballGroup(12)).toBe('stripe')
+  })
+})
