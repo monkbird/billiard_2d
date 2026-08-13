@@ -25,6 +25,7 @@ export interface NetConnEvents {
 
 export class NetConn {
   private socket: SocketLike | null = null
+  private connected = false // socket 是否已 OPEN（onopen 置 true，onclose/stop 置 false）
   private stopped = false
   private retries = 0
   private status: NetStatus = 'connecting'
@@ -65,12 +66,15 @@ export class NetConn {
 
   stop(): void {
     this.stopped = true
+    this.connected = false
     this.socket?.close()
     this.socket = null
   }
 
   sendPeer(m: PeerMsg): void {
-    if (!this.socket) return // 无连接（断线退避窗口/已停止）时静默丢弃
+    // 无连接（CONNECTING 未 open/断线退避窗口/已停止）时静默丢弃：
+    // 真实浏览器对非 OPEN socket 调用 send() 会抛 InvalidStateError，必须由连接状态守卫拦截
+    if (!this.socket || !this.connected) return
     const msg: ClientMsg = { type: 'relay', room: this.roomCode, payload: m }
     this.socket.send(encode(msg))
   }
@@ -90,6 +94,7 @@ export class NetConn {
     const sock = this.createSocket(this.url)
     this.socket = sock
     sock.onopen = () => {
+      this.connected = true
       this.retries = 0
       this.setStatus('connected')
       const msg: ClientMsg = this.role === 'host' ? { type: 'create-room' } : { type: 'join-room', room: this.room, token: this.token }
@@ -97,6 +102,7 @@ export class NetConn {
     }
     sock.onmessage = (e) => this.handleMessage(e.data)
     sock.onclose = () => {
+      this.connected = false
       this.socket = null // 断线后立即失效，退避窗口内 sendPeer 静默丢弃
       if (this.stopped) return
       if (this.role === 'guest' && this.retries < this.maxRetries) {
@@ -126,7 +132,9 @@ export class NetConn {
         break
       case 'room-not-found':
       case 'room-full':
+        // error 视为终态：停止连接不再重试（stop 会 close socket，onclose 内 stopped 守卫已存在）
         this.setStatus('error')
+        this.stop()
         break
       case 'peer': {
         const m = decodePeer(JSON.stringify(server.payload))

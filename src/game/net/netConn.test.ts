@@ -9,12 +9,14 @@ class FakeSocket implements SocketLike {
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
   closed = false
+  private opened = false
   send(d: string): void {
-    if (this.closed) throw new Error('InvalidStateError: send on closed socket')
+    // 模拟真实浏览器：非 OPEN 状态（CONNECTING/CLOSED）下 send() 抛 InvalidStateError
+    if (!this.opened) throw new Error('InvalidStateError: send on closed socket')
     this.sent.push(d)
   }
   close(): void { this.closed = true; this.onclose?.() }
-  open(): void { this.onopen?.() }
+  open(): void { this.opened = true; this.onopen?.() }
   recv(d: string): void { this.onmessage?.({ data: d }) }
 }
 
@@ -98,6 +100,12 @@ describe('NetConn', () => {
     return new Promise<void>((resolve) => {
       setTimeout(() => { expect(sockets.length).toBe(1); resolve() }, 30)
     })
+  })
+
+  it('socket 未 open（CONNECTING）时 sendPeer 不抛异常', () => {
+    const { conn } = make()
+    // 未调用 socket.open()：sendPeer 应被连接状态守卫拦截，不得触发 FakeSocket 的 InvalidStateError
+    expect(() => conn.sendPeer({ type: 'hello', role: 'guest' })).not.toThrow()
   })
 
   it('断线退避窗口内 sendPeer 静默丢弃（不向已关闭 socket 发送）', () => {
