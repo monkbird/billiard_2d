@@ -98,11 +98,11 @@ describe('shoot 与摆放', () => {
   it('placeCueBall 合法性校验', () => {
     const sim = createSimulation([ball(0, 100, 100), ball(1, 300, 300)], table)
     expect(placeCueBall(sim, { x: 280, y: 300 }, 'free')).toBe(false) // 与 1 号重叠
-    expect(placeCueBall(sim, { x: 400, y: 100 }, 'behind-head-string')).toBe(false) // 越过开球线
-    expect(placeCueBall(sim, { x: 886, y: 436 }, 'free')).toBe(false) // 右下角袋捕获区（捕获圆含球半径伸入界内）
-    expect(placeCueBall(sim, { x: 880, y: 440 }, 'free')).toBe(false) // 越界（角袋口外侧）
-    expect(placeCueBall(sim, { x: 400, y: 200 }, 'behind-head-string')).toBe(true)
-    expect(sim.balls[0].pos).toEqual({ x: 400, y: 200 })
+    expect(placeCueBall(sim, { x: 200, y: 100 }, 'behind-head-string')).toBe(false) // 在开球线外（球堆侧）
+    expect(placeCueBall(sim, { x: 436, y: 886 }, 'free')).toBe(false) // 右下角袋捕获区（捕获圆含球半径伸入界内）
+    expect(placeCueBall(sim, { x: 440, y: 886 }, 'free')).toBe(false) // 越界（角袋口外侧）
+    expect(placeCueBall(sim, { x: 200, y: 700 }, 'behind-head-string')).toBe(true)
+    expect(sim.balls[0].pos).toEqual({ x: 200, y: 700 })
     expect(sim.balls[0].inPlay).toBe(true)
   })
 })

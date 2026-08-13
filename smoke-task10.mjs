@@ -8,7 +8,8 @@ const check = (name, ok, extra = '') => {
 }
 
 const browser = await chromium.launch()
-const page = await browser.newPage()
+// 纵向球桌画布 980 高，viewport 需足够高保证 CSS 1:1（否则逻辑坐标换算失效）
+const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } })
 const errors = []
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
@@ -34,22 +35,23 @@ check('开球提示消息', msg?.includes('开球') === true, msg ?? 'null')
 // 3. 画布渲染
 const canvas = page.locator('canvas')
 const box = await canvas.boundingBox()
-check('canvas 尺寸', box !== null && box.width > 900, box ? `w=${Math.round(box.width)}` : 'null')
+check('canvas 尺寸', box !== null && box.height > 900, box ? `h=${Math.round(box.height)}` : 'null')
 
-const cx = box.x + box.width / 2
-const cy = box.y + box.height / 4 // headSpot 约在 H/4
+// 纵向球桌：白球 headSpot(225, 675)（下方开球端），球堆 footSpot(225, 225)（上方）
+const cx = box.x + 40 + 225
+const cy = box.y + 40 + 675
 
-// 4. 开球摆放（break 阶段第一次抓球为摆放）
+// 4. 开球摆放（break 阶段第一次抓球为摆放；拖到更深处开球线后）
 await page.mouse.move(cx, cy)
 await page.mouse.down()
 await page.mouse.move(cx + 20, cy + 20, { steps: 4 })
 await page.mouse.up()
 await page.waitForTimeout(200)
 
-// 5. 拖拽击球（摆放完成后第二次抓球转为瞄准；向后拉杆 → 朝球堆方向出杆）
+// 5. 拖拽击球（摆放完成后第二次抓球转为瞄准；向后拉杆 → 白球朝上方球堆出杆）
 await page.mouse.move(cx + 20, cy + 20)
 await page.mouse.down()
-await page.mouse.move(cx + 20, cy - 90, { steps: 8 })
+await page.mouse.move(cx + 20, cy + 20 + 90, { steps: 8 })
 await page.mouse.up()
 
 // 6. 等待停稳，检测 HUD 回合切换（轮询以尽早捕捉消息变化，为 AI 思考窗口检查留出时间）
@@ -69,18 +71,17 @@ const findCue = async () => {
     const ctx = c.getContext('2d')
     const dpr = window.devicePixelRatio || 1
     const d = ctx.getImageData(0, 0, c.width, c.height).data
-    const pts = []
+    let sx = 0, sy = 0, n = 0
     for (let y = 0; y < c.height; y++) {
       for (let x = 0; x < c.width; x++) {
         const i = (c.width * y + x) << 2
         const r = d[i], g = d[i + 1], b = d[i + 2]
-        if (r >= 235 && r <= 252 && g >= 230 && g <= 252 && b >= 215 && b <= 250) pts.push([x, y])
+        // 白球渐变中环精确色窗（花球白纹与编号为纯白 255 被排除）
+        if (r >= 242 && r <= 250 && g >= 240 && g <= 248 && b >= 232 && b <= 240) { sx += x; sy += y; n++ }
       }
     }
-    if (pts.length < 20) return null
-    const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length
-    const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length
-    return { x: sx / dpr, y: sy / dpr } // backing store 像素 → CSS 像素
+    if (n < 20) return null
+    return { x: sx / n / dpr, y: sy / n / dpr } // backing store 像素 → CSS 像素
   })
   if (!cueCss) return null
   const cs = await canvas.boundingBox()
@@ -112,7 +113,7 @@ if (msgAI.includes('自由球')) {
   // 白球可能是落袋状态（任意处抓球）或在桌状态（需 3R 内抓球），故先定位白球
   const cue = await findCue()
   if (cue) {
-    const tx = box.x + 40 + 200 // 目标：桌内左上区 game(200,200)
+    const tx = box.x + 40 + 100 // 目标：桌内左上区 game(100,200)，远离上方球堆
     const ty = box.y + 40 + 200
     await page.mouse.move(cue.x, cue.y)
     await page.mouse.down()

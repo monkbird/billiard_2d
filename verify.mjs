@@ -35,27 +35,25 @@ try {
   await waitForServer(`http://localhost:${PORT}/`)
   mkdirSync(new URL('./screenshots/', import.meta.url), { recursive: true })
   const browser = await chromium.launch()
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } })
 
-  // 定位白球：像素质心（白球渐变中环落入色窗；花球白纹/编号/8 号白点为纯白 255 被排除，HUD 文字在画布外）
+  // 定位白球：像素质心（白球渐变中环精确色窗 242-250/240-248/232-240；花球白纹与编号为纯白 255 被排除）
   const findCue = async () => {
     const cueCss = await page.evaluate(() => {
       const c = document.querySelector('canvas')
       const ctx = c.getContext('2d')
       const dpr = window.devicePixelRatio || 1
       const d = ctx.getImageData(0, 0, c.width, c.height).data
-      const pts = []
+      let sx = 0, sy = 0, n = 0
       for (let y = 0; y < c.height; y++) {
         for (let x = 0; x < c.width; x++) {
           const i = (c.width * y + x) << 2
           const r = d[i], g = d[i + 1], b = d[i + 2]
-          if (r >= 235 && r <= 252 && g >= 230 && g <= 252 && b >= 215 && b <= 250) pts.push([x, y])
+          if (r >= 242 && r <= 250 && g >= 240 && g <= 248 && b >= 232 && b <= 240) { sx += x; sy += y; n++ }
         }
       }
-      if (pts.length < 20) return null
-      const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length
-      const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length
-      return { x: sx / dpr, y: sy / dpr } // backing store 像素 → CSS 像素
+      if (n < 20) return null
+      return { x: sx / n / dpr, y: sy / n / dpr } // backing store 像素 → CSS 像素
     })
     if (!cueCss) return null
     const cs = await page.locator('canvas').boundingBox()
@@ -91,10 +89,10 @@ try {
     console.log('PASS: 球桌渲染正常，中心像素', sample)
   }
 
-  // 3. 像素采样二：白球应渲染在 headSpot(450, 112.5)（画布坐标 box + 40 + 逻辑坐标）
+  // 3. 像素采样二：白球应渲染在 headSpot(225, 675)（画布坐标 box + 40 + 逻辑坐标；球堆在 footSpot(225, 225) 上方）
   const box = await page.locator('canvas').boundingBox()
-  const headX = box.x + 40 + 450
-  const headY = box.y + 40 + 112.5
+  const headX = box.x + 40 + 225
+  const headY = box.y + 40 + 675
   const cuePx = await page.evaluate(([hx, hy]) => {
     const c = document.querySelector('canvas')
     const ctx = c.getContext('2d')
@@ -115,16 +113,16 @@ try {
 
   // 4. 开球：break 阶段第一次抓白球为摆放（placedOnceRef 置位），第二次抓球转为瞄准
   const breakShot = async () => {
-    // 摆放：抓到开球线后 (510, 192.5)（y>=112.5 合法、不压球堆）
+    // 摆放：抓到开球线后 (285, 755)（y>=675 合法、不压球堆）
     await page.mouse.move(headX, headY)
     await page.mouse.down()
     await page.mouse.move(headX + 60, headY + 80, { steps: 8 })
     await page.mouse.up()
     await sleep(300)
-    // 拖拽击球：向白球右上拖 → 白球朝左下三角尖球 footSpot(450, 337.5) 打出
+    // 拖拽击球：向白球下方拖 → 白球朝上方球堆三角尖球 footSpot(225, 225) 打出
     await page.mouse.move(headX + 60, headY + 80)
     await page.mouse.down()
-    await page.mouse.move(headX + 105, headY - 30, { steps: 12 })
+    await page.mouse.move(headX + 60, headY + 80 + 150, { steps: 12 })
     await page.mouse.up()
     await sleep(4000) // 物理模拟 + 结算
   }
@@ -157,7 +155,7 @@ try {
       await sleep(1000)
       continue
     }
-    // 玩家继续击球：定位白球并向上拖拽 → 白球朝球堆方向打出（落空即犯规、回合交给 AI）
+    // 玩家继续击球：定位白球并向下拖拽 → 白球朝上方球堆方向打出（落空即犯规、回合交给 AI）
     console.log(`第 ${i} 轮：玩家继续击球（${msg}）`)
     const cue = await findCue()
     if (!cue) {
@@ -166,7 +164,7 @@ try {
     }
     await page.mouse.move(cue.x, cue.y)
     await page.mouse.down()
-    await page.mouse.move(cue.x, cue.y - 140, { steps: 10 })
+    await page.mouse.move(cue.x, cue.y + 140, { steps: 10 })
     await page.mouse.up()
     await sleep(3500)
   }

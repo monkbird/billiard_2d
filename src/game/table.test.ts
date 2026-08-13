@@ -24,9 +24,10 @@ describe('createTable', () => {
   })
 
   it('开球点与开球线', () => {
-    expect(table.headSpot).toEqual({ x: TABLE_W / 2, y: TABLE_H / 4 })
-    expect(table.footSpot).toEqual({ x: TABLE_W / 2, y: (3 * TABLE_H) / 4 })
-    expect(table.headString).toBe(TABLE_H / 4)
+    // 球桌纵向：球堆在上方（footSpot），开球端在下方（headSpot/headString）
+    expect(table.footSpot).toEqual({ x: TABLE_W / 2, y: TABLE_H / 4 })
+    expect(table.headSpot).toEqual({ x: TABLE_W / 2, y: (3 * TABLE_H) / 4 })
+    expect(table.headString).toBe((3 * TABLE_H) / 4)
   })
 })
 

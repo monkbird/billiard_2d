@@ -45,9 +45,10 @@ export function createTable(): TableGeom {
     rails,
     pockets,
     ballRadius: BALL_RADIUS,
-    headSpot: { x: W / 2, y: H / 4 },
-    footSpot: { x: W / 2, y: (3 * H) / 4 },
-    headString: H / 4
+    // 球桌纵向：球堆在上方（footSpot），开球端在下方（headSpot/headString）
+    footSpot: { x: W / 2, y: H / 4 },
+    headSpot: { x: W / 2, y: (3 * H) / 4 },
+    headString: (3 * H) / 4
   }
 }
 
