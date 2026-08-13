@@ -10,7 +10,11 @@ export interface Settings {
 
 const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等', hard: '困难' }
 
-export default function Menu({ onStart, onStats }: { onStart: (s: Settings) => void; onStats: () => void }) {
+export default function Menu({ onStart, onStats, onOnline }: {
+  onStart: (s: Settings) => void
+  onStats: () => void
+  onOnline?: () => void
+}) {
   const [mode, setMode] = useState<'pvp' | 'ai'>('ai')
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')
   const [control, setControl] = useState<'drag' | 'point'>('drag')
@@ -54,6 +58,7 @@ export default function Menu({ onStart, onStats }: { onStart: (s: Settings) => v
       </div>
       <button className="start-btn" onClick={() => onStart({ mode, difficulty, control, sound })}>开始游戏</button>
       <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
+      <button className="stats-btn" onClick={onOnline}>局域网联机</button>
       <p className="menu-hint">规则：开球后首个进袋球定花色 · 打进己方球继续 · 犯规对方自由球 · 8 号最后打进获胜</p>
     </div>
   )

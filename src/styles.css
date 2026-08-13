@@ -519,3 +519,13 @@ body {
   transition: border-color 0.18s, color 0.18s;
 }
 .stats-btn:hover { border-color: var(--brass); color: var(--brass-bright); }
+
+.online-body { display: flex; flex-direction: column; gap: 16px; padding: 8px 0; }
+.online-join { display: flex; flex-direction: column; gap: 8px; }
+.online-join input { font-size: 18px; letter-spacing: 6px; text-align: center; padding: 8px; text-transform: uppercase; }
+.online-status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim, #9aa48f); }
+.online-dot { width: 9px; height: 9px; border-radius: 50%; background: #777; }
+.online-status.connected .online-dot { background: #4caf50; }
+.online-status.reconnecting .online-dot, .online-status.waiting .online-dot { background: #f0c060; animation: blink 1s infinite; }
+.online-status.closed .online-dot { background: #e05a5a; }
+@keyframes blink { 50% { opacity: 0.3; } }
