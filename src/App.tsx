@@ -104,14 +104,16 @@ export default function App() {
         type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
       })
     } else if (m.type === 'leave') {
+      // 对端退出：先停本端网络再退出，避免残留 socket/重连定时器
+      onlineRef.current?.net.stop()
       setOnline(null)
       setScreen('menu')
     }
   }, [resetGame])
 
   // 联机对局：host 权威 + guest 乐观
-  const startOnline = useCallback((role: 'host' | 'guest', room = '') => {
-    const net = new NetConn({ url: WS_URL, role, room })
+  const startOnline = useCallback((role: 'host' | 'guest', room = '', wsUrl?: string) => {
+    const net = new NetConn({ url: wsUrl ?? WS_URL, role, room })
     net.on({
       onState: (s) => {
         // host 权威状态覆盖本地
@@ -247,8 +249,10 @@ export default function App() {
   }
 
   const onLeave = () => {
-    onlineRef.current?.net.sendPeer({ type: 'leave' })
+    // 先 stop 再 sendPeer：CONNECTING 时 sendPeer 被连接状态守卫拦截（不抛异常），
+    // leave 消息丢失可接受——本端已退出，服务器会经 close 清理房间并通知对端
     onlineRef.current?.net.stop()
+    onlineRef.current?.net.sendPeer({ type: 'leave' })
     setOnline(null)
     setScreen('menu')
   }
@@ -258,7 +262,7 @@ export default function App() {
     <OnlineMenu
       onClose={() => setOnlineMenuOpen(false)}
       onHost={() => { setOnlineMenuOpen(false); startOnline('host') }}
-      onJoin={(room) => { setOnlineMenuOpen(false); startOnline('guest', room) }}
+      onJoin={(room, wsUrl) => { setOnlineMenuOpen(false); startOnline('guest', room, wsUrl) }}
     />
   )
   if (screen === 'menu') {

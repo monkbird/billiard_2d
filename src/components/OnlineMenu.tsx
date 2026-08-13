@@ -3,9 +3,11 @@ import { useState } from 'react'
 export default function OnlineMenu({ onClose, onHost, onJoin }: {
   onClose: () => void
   onHost: () => void
-  onJoin: (room: string) => void
+  onJoin: (room: string, wsUrl: string) => void
 }) {
   const [room, setRoom] = useState('')
+  // 服务器地址默认指向当前域名（本机即主机时可直接用）；客机需改为主机的局域网 IP
+  const [wsUrl, setWsUrl] = useState(() => `ws://${location.hostname}:3001`)
   return (
     <div className="stats-overlay" onClick={onClose}>
       <div className="stats-panel" onClick={(e) => e.stopPropagation()}>
@@ -23,7 +25,14 @@ export default function OnlineMenu({ onClose, onHost, onJoin }: {
               placeholder="输入 4 位房间码"
               maxLength={4}
             />
-            <button className="start-btn" disabled={room.length !== 4} onClick={() => onJoin(room)}>
+            <label>服务器地址</label>
+            <input
+              className="url-input"
+              value={wsUrl}
+              onChange={(e) => setWsUrl(e.target.value)}
+              placeholder="ws://192.168.1.10:3001"
+            />
+            <button className="start-btn" disabled={room.length !== 4} onClick={() => onJoin(room, wsUrl)}>
               加入
             </button>
           </div>
