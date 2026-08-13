@@ -52,8 +52,6 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
             r.expiresAt = null
             send(ws, { type: 'room-joined', room: msg.room, token: msg.token })
             send(r.host, { type: 'peer', payload: { type: 'hello', role: 'guest' } })
-          } else if (r.guest) {
-            send(ws, { type: 'room-full' })
           } else {
             const token = randomUUID()
             r.guest = ws
@@ -123,7 +121,18 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
 
 if (process.argv[1] && process.argv[1].endsWith('server.mjs')) {
   startServer({ port: Number(process.env.PORT || 3001) }).then(({ wss }) => {
-    const addr = wss.address()
-    console.log(`billiard_2d 联机服务器已启动 ws://0.0.0.0:${addr.port}（Ctrl+C 退出）`)
+    // 端口被占等监听错误由 ws 以异步 'error' 事件抛出：捕获后友好提示并退出，避免裸栈崩溃。
+    // 启动横幅等 'listening' 再打印——EADDRINUSE 时 address() 为 null，过早读取会抛出误导性 TypeError
+    wss.on('error', (err) => {
+      console.error(`[server] 启动失败：${err.message}`)
+      process.exit(1)
+    })
+    wss.on('listening', () => {
+      const addr = wss.address()
+      console.log(`billiard_2d 联机服务器已启动 ws://0.0.0.0:${addr.port}（Ctrl+C 退出）`)
+    })
+  }).catch((err) => {
+    console.error(`[server] 启动失败：${err.message}`)
+    process.exit(1)
   })
 }
