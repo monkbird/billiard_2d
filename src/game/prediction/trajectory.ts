@@ -93,7 +93,27 @@ export function tracePath(
       // 段起点位于刚反弹过的库壁上（t=0 自交点），射线正离开该库壁，需跳过以免原地振荡
       if (t !== null && t > 1e-6 && t < tRail) tRail = t
     }
-    const tEnd = Math.min(tPocket, tRail, L)
+    // 角袋开口盲区兜底：轨迹穿过角袋 L 形开口（无库壁命中、无袋口截断）时，
+    // 用完整内缩矩形截断——与物理引擎的位置钳制语义一致（球贴边停住，不反弹）
+    let tRect = Infinity
+    if (!Number.isFinite(tRail) && !Number.isFinite(tPocket)) {
+      const R = table.ballRadius
+      const minX = table.bounds.x + R
+      const maxX = table.bounds.x + table.bounds.w - R
+      const minY = table.bounds.y + R
+      const maxY = table.bounds.y + table.bounds.h - R
+      const rectEdges: Rail[] = [
+        { a: { x: minX, y: minY }, b: { x: maxX, y: minY } },
+        { a: { x: minX, y: maxY }, b: { x: maxX, y: maxY } },
+        { a: { x: minX, y: minY }, b: { x: minX, y: maxY } },
+        { a: { x: maxX, y: minY }, b: { x: maxX, y: maxY } }
+      ]
+      for (const e of rectEdges) {
+        const t = raySegmentIntersect(pos, d, e.a, e.b)
+        if (t !== null && t > 1e-6 && t < tRect) tRect = t
+      }
+    }
+    const tEnd = Math.min(tPocket, tRail, tRect, L)
     const stop = vAdd(pos, vScale(d, tEnd))
     points.push(stop)
     if (tPocket <= tRail && tPocket < L) {

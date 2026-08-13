@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
 import { createTable } from '../table'
-import { BALL_RADIUS, SIDE_POCKET_R, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
 import { vDot, vNorm } from '../physics/vec'
 
@@ -92,5 +92,38 @@ describe('tracePath 多段反弹', () => {
     const r = tracePath({ x: 100, y: 100 }, { x: 1, y: 0 }, 2400, table, 3)
     expect(r.points.length).toBe(4) // 起点 + 3 段
     expect(r.pocket).toBeNull()
+  })
+})
+
+describe('tracePath 角袋开口盲区', () => {
+  // 回归：贴库球沿库壁方向直打时，轨迹穿过角袋 L 形开口（无库壁、无袋口截断），
+  // 曾画到球桌外近千像素；物理引擎靠位置钳制把球停在库壁处。
+  it('贴左库壁球正打向上：轨迹截断在顶库壁处，不穿出桌面', () => {
+    const pred = predictShot({ x: 26, y: 400 }, [ball(1, 26, 180)], table, { x: 0, y: -1 }, 0.7)
+    const last = pred.targetPath[pred.targetPath.length - 1]
+    expect(pred.targetPocket).toBeNull() // 物理上被钳制停墙，不进袋
+    expect(last.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
+    expect(last.y).toBeLessThanOrEqual(TABLE_H - BALL_RADIUS + 0.5)
+    expect(last.x).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
+    expect(last.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 0.5)
+    // 与物理一致：球停在顶库壁内缩位置 y=14 附近
+    expect(last.y).toBeCloseTo(BALL_RADIUS, 1)
+  })
+
+  it('贴右库壁球正打向上：同样截断在顶库壁', () => {
+    const pred = predictShot({ x: 874, y: 400 }, [ball(1, 874, 180)], table, { x: 0, y: -1 }, 0.7)
+    const last = pred.targetPath[pred.targetPath.length - 1]
+    expect(last.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
+    expect(last.y).toBeCloseTo(BALL_RADIUS, 1)
+    expect(pred.targetPocket).toBeNull()
+  })
+
+  it('斜向穿过角袋盲区的轨迹被矩形边截断', () => {
+    // 从 (30, 20) 近垂直向上——几乎沿左库壁、穿过角袋开口
+    const r = tracePath({ x: 30, y: 20 }, { x: -0.1, y: -0.99 }, 2400, table, 3)
+    const last = r.points[r.points.length - 1]
+    expect(last.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
+    expect(last.x).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
+    expect(last.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 0.5)
   })
 })
