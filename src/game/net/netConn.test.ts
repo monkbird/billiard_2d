@@ -9,7 +9,10 @@ class FakeSocket implements SocketLike {
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
   closed = false
-  send(d: string): void { this.sent.push(d) }
+  send(d: string): void {
+    if (this.closed) throw new Error('InvalidStateError: send on closed socket')
+    this.sent.push(d)
+  }
   close(): void { this.closed = true; this.onclose?.() }
   open(): void { this.onopen?.() }
   recv(d: string): void { this.onmessage?.({ data: d }) }
@@ -95,5 +98,23 @@ describe('NetConn', () => {
     return new Promise<void>((resolve) => {
       setTimeout(() => { expect(sockets.length).toBe(1); resolve() }, 30)
     })
+  })
+
+  it('断线退避窗口内 sendPeer 静默丢弃（不向已关闭 socket 发送）', () => {
+    const { socket, conn } = make()
+    socket.open()
+    socket.close() // 触发重连，退避窗口内 this.socket 应为 null
+    expect(() => conn.sendPeer({ type: 'hello', role: 'guest' })).not.toThrow()
+  })
+
+  it('room-not-found / room-full 置 error 状态并通知 onStatus', () => {
+    for (const type of ['room-not-found', 'room-full'] as const) {
+      const { socket, conn } = make()
+      const statuses: string[] = []
+      conn.on({ onStatus: (s) => statuses.push(s) })
+      socket.open()
+      socket.recv(JSON.stringify({ type }))
+      expect(statuses).toContain('error')
+    }
   })
 })

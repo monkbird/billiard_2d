@@ -70,8 +70,9 @@ export class NetConn {
   }
 
   sendPeer(m: PeerMsg): void {
+    if (!this.socket) return // 无连接（断线退避窗口/已停止）时静默丢弃
     const msg: ClientMsg = { type: 'relay', room: this.roomCode, payload: m }
-    this.socket?.send(encode(msg))
+    this.socket.send(encode(msg))
   }
 
   private setStatus(s: NetStatus): void {
@@ -96,6 +97,7 @@ export class NetConn {
     }
     sock.onmessage = (e) => this.handleMessage(e.data)
     sock.onclose = () => {
+      this.socket = null // 断线后立即失效，退避窗口内 sendPeer 静默丢弃
       if (this.stopped) return
       if (this.role === 'guest' && this.retries < this.maxRetries) {
         this.retries++
@@ -121,6 +123,10 @@ export class NetConn {
       case 'room-joined':
         this.setStatus('connected')
         this.sendPeer({ type: 'hello', role: this.role })
+        break
+      case 'room-not-found':
+      case 'room-full':
+        this.setStatus('error')
         break
       case 'peer': {
         const m = decodePeer(JSON.stringify(server.payload))
