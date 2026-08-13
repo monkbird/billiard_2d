@@ -73,16 +73,21 @@ export default function App() {
     const cue = sim.balls[0]
     const group = gameState.groups[1] ?? 'solid'
     const timer = window.setTimeout(() => {
+      // 防御性 re-check：思考窗口内若玩家已抢先击球（shotActive 为真）或对局已结束，
+      // 放弃本次出杆，避免与玩家击球双击导致 events 被清空、进袋记录丢失
+      if (sim.shotActive) return
+      if (gameState.phase === 'game-over') return
       if (gameState.phase === 'free-ball') {
         // AI 自由球：摆在 headSpot，若被占则沿开球线方向找空位
-        let pos = { ...table.headSpot }
-        if (!placeCueBall(sim, pos, 'free')) {
+        let placed = placeCueBall(sim, { ...table.headSpot }, 'free')
+        if (!placed) {
           for (const dy of [40, -40, 80, -80, 120]) {
-            const tryPos = { x: table.headSpot.x, y: table.headSpot.y + dy }
-            if (placeCueBall(sim, tryPos, 'free')) { pos = tryPos; break }
+            if (placeCueBall(sim, { x: table.headSpot.x, y: table.headSpot.y + dy }, 'free')) { placed = true; break }
           }
         }
-        cue.inPlay = true
+        // placeCueBall 成功时内部已置 inPlay=true；全部失败（实际不可达）保持白球离桌，
+        // 仅防御告警，仍调 onCuePlaced 避免 AI 回合卡死（重叠由物理分离处理）
+        if (!placed) console.warn('AI 自由球摆放全部失败，保持白球离桌')
         onCuePlaced()
       } else {
         const shot = chooseAIShot(cue.pos, sim.balls, table, group, settings.difficulty)
@@ -92,7 +97,12 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [screen, settings.mode, settings.difficulty, gameState])
 
-  const inputEnabled = gameState.phase !== 'game-over' && !gameState.needsRerack
+  // AI 模式下仅玩家 0（人类）在自己回合可输入：否则 AI 900ms 思考窗口内玩家可抢先击球，
+  // 与 AI 定时器形成双击，shoot() 清空 events 导致进袋记录丢失（软锁）；PvP 两人同屏不限
+  const inputEnabled =
+    gameState.phase !== 'game-over' &&
+    !gameState.needsRerack &&
+    (settings.mode === 'pvp' || gameState.currentPlayer === 0)
 
   if (screen === 'menu') {
     return (

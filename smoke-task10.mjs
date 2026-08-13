@@ -52,23 +52,19 @@ await page.mouse.down()
 await page.mouse.move(cx + 20, cy - 90, { steps: 8 })
 await page.mouse.up()
 
-// 6. 等待停稳，检查 HUD 回合切换
-await page.waitForTimeout(4500)
-const msgAfter = await page.locator('.message').textContent()
+// 6. 等待停稳，检测 HUD 回合切换（轮询以尽早捕捉消息变化，为 AI 思考窗口检查留出时间）
+let msgAfter = msg
+for (let i = 0; i < 40; i++) {
+  await page.waitForTimeout(200)
+  msgAfter = await page.locator('.message').textContent()
+  if (msgAfter !== msg) break
+}
 check('击球后消息流转', msgAfter !== msg, `"${msg}" → "${msgAfter}"`)
 
-// 7. 等待 AI 回合（自由球摆放或直接击球 + 停稳），验证 AI 击球后消息再次流转
-await page.waitForTimeout(9000)
-const msgAI = await page.locator('.message').textContent()
-const activeAI = await page.locator('.player-box.active .player-name').textContent()
-check('AI 回合击球后消息再次流转', msgAI !== msgAfter, `"${msgAfter}" → "${msgAI}"`)
-check('AI 回合后激活方正确', activeAI !== null && activeAI.length > 0, `active=${activeAI}`)
-
-// 8. 自由球摆放（AI 犯规后玩家持自由球）：找到白球 → 抓球 → 拖动 → 松开摆放 → 击球
-if (msgAI.includes('自由球')) {
-  // 白球可能是落袋状态（任意处抓球）或在桌状态（需 3R 内抓球），故先定位白球
-  // 白球为纯色渐变球（id=0 无编号），环带采样质心即球心；花球白纹/瞄准线被色窗排除
-  const cue = await page.evaluate(() => {
+// 7a. AI 回合思考窗口（约 900ms）内验证玩家输入被拒绝：尝试拖拽击球，白球不应移动
+//     白球为纯色渐变球（id=0 无编号），环带采样质心即球心；花球白纹/瞄准线被色窗排除
+const findCue = async () => {
+  const cueCss = await page.evaluate(() => {
     const c = document.querySelector('canvas')
     const ctx = c.getContext('2d')
     const dpr = window.devicePixelRatio || 1
@@ -86,14 +82,39 @@ if (msgAI.includes('自由球')) {
     const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length
     return { x: sx / dpr, y: sy / dpr } // backing store 像素 → CSS 像素
   })
+  if (!cueCss) return null
+  const cs = await canvas.boundingBox()
+  return { x: cs.x + cueCss.x, y: cs.y + cueCss.y }
+}
+
+const cue1 = await findCue()
+if (cue1) {
+  await page.mouse.move(cue1.x, cue1.y)
+  await page.mouse.down()
+  await page.mouse.move(cue1.x + 60, cue1.y - 100, { steps: 4 })
+  await page.mouse.up()
+  const cue2 = await findCue()
+  const moved = cue2 ? Math.hypot(cue2.x - cue1.x, cue2.y - cue1.y) : null
+  check('AI 回合窗口内玩家输入被拒绝（白球未动）', moved !== null && moved < 2, moved === null ? 'cue not found' : `moved=${moved.toFixed(1)}px`)
+} else {
+  console.log('SKIP AI 回合窗口输入拒绝验证 — 未定位白球')
+}
+
+// 7b. 等待 AI 回合（自由球摆放或直接击球 + 停稳），验证 AI 击球后消息再次流转
+await page.waitForTimeout(9000)
+const msgAI = await page.locator('.message').textContent()
+const activeAI = await page.locator('.player-box.active .player-name').textContent()
+check('AI 回合击球后消息再次流转', msgAI !== msgAfter, `"${msgAfter}" → "${msgAI}"`)
+check('AI 回合后激活方正确', activeAI !== null && activeAI.length > 0, `active=${activeAI}`)
+
+// 8. 自由球摆放（AI 犯规后玩家持自由球）：找到白球 → 抓球 → 拖动 → 松开摆放 → 击球
+if (msgAI.includes('自由球')) {
+  // 白球可能是落袋状态（任意处抓球）或在桌状态（需 3R 内抓球），故先定位白球
+  const cue = await findCue()
   if (cue) {
-    // canvas 内坐标 → 页面坐标（canvas 视觉尺寸与像素比 1:1，dpr 缩放已由 ctx.scale 处理）
-    const cs = await canvas.boundingBox()
-    const px = cs.x + cue.x
-    const py = cs.y + cue.y
-    const tx = cs.x + 40 + 200 // 目标：桌内左上区 game(200,200)
-    const ty = cs.y + 40 + 200
-    await page.mouse.move(px, py)
+    const tx = box.x + 40 + 200 // 目标：桌内左上区 game(200,200)
+    const ty = box.y + 40 + 200
+    await page.mouse.move(cue.x, cue.y)
     await page.mouse.down()
     await page.mouse.move(tx, ty, { steps: 6 })
     await page.mouse.up()

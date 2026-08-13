@@ -247,6 +247,8 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       const p = toGame(e)
       const cue = sim.balls[0]
       if (cueInHandRef.current) {
+        // 摆放分支同样受 enabled 门控：AI 回合思考窗口内玩家不得抓球/摆球
+        if (!enabledRef.current) return
         // 自由球（白球掉袋，inPlay=false）：点击任意处开始拖动
         if (!cue.inPlay) {
           placingRef.current = true
