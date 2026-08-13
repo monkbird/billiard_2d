@@ -214,7 +214,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   const fire = () => {
     const aim = aimRef.current
     if (!aim || !enabledRef.current) return
-    if (aim.power <= 0.05) {
+    if (aim.power <= 0.1) {
       // 力度不足被拒：清掉残留瞄准，避免幽灵预瞄线与下一次误击球
       aimRef.current = null
       predRef.current = null
@@ -399,7 +399,8 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   return (
     <canvas
       ref={canvasRef}
-      style={{ width: sim.table.bounds.w + MARGIN * 2, height: sim.table.bounds.h + MARGIN * 2, display: 'block', cursor: 'crosshair' }}
+      // 球桌纵向：固定逻辑尺寸，屏幕不够高时等比缩小（canvas 自带 intrinsic 比例，width 自动）
+      style={{ height: `min(${sim.table.bounds.h + MARGIN * 2}px, 92vh)`, display: 'block', cursor: 'crosshair' }}
     />
   )
 }
