@@ -33,7 +33,7 @@ describe('createTable', () => {
 
 describe('rackBalls', () => {
   const table = createTable()
-  const balls = rackBalls(table)
+  const balls = rackBalls(table, 'eightball')
 
   it('共 16 球且全部在台面上', () => {
     expect(balls).toHaveLength(16)
@@ -90,5 +90,88 @@ describe('ballGroup', () => {
     expect(ballGroup(8)).toBe('eight')
     expect(ballGroup(3)).toBe('solid')
     expect(ballGroup(12)).toBe('stripe')
+  })
+})
+
+describe('rackBalls per-rule', () => {
+  const T = createTable()
+
+  it('9球:菱形 1-9,白球首位,9 号居中', () => {
+    const balls = rackBalls(T, 'nineball')
+    expect(balls).toHaveLength(10)
+    expect(balls[0].id).toBe(0)
+    const nine = balls.find((b) => b.id === 9)!
+    const apex = balls.find((b) => b.id === 1)!
+    // 菱形中心 = 第 3 排中点,9 号应在球堆中部
+    expect(nine.pos.y).toBeCloseTo(T.footSpot.y, 1)
+    expect(nine.pos.x).toBeLessThan(apex.pos.x) // 9 号在顶点(1号)顶库侧
+  })
+
+  it('10球:三角 1-10,白球首位,10 号中心', () => {
+    const balls = rackBalls(T, 'tenball')
+    expect(balls).toHaveLength(11)
+    expect(balls[0].id).toBe(0)
+    const ten = balls.find((b) => b.id === 10)!
+    expect(ten.pos.x).toBeLessThan(balls.find((b) => b.id === 1)!.pos.x)
+  })
+
+  it('斯诺克:22 颗(白+15红+6彩),红三角 15 球,彩球 6 点位互不重叠', () => {
+    const balls = rackBalls(T, 'snooker')
+    expect(balls).toHaveLength(22)
+    const reds = balls.filter((b) => b.id >= 1 && b.id <= 15)
+    const colors = balls.filter((b) => b.id >= 16)
+    expect(reds).toHaveLength(15)
+    expect(colors).toHaveLength(6)
+    for (const b of balls) {
+      for (const o of balls) {
+        if (b === o) continue
+        const d = Math.hypot(b.pos.x - o.pos.x, b.pos.y - o.pos.y)
+        expect(d).toBeGreaterThanOrEqual(T.ballRadius * 2)
+      }
+    }
+  })
+
+  it('14.1/一袋球:15 球三角 + 白球开球线后', () => {
+    for (const rule of ['straight', 'onepocket'] as const) {
+      const balls = rackBalls(T, rule)
+      expect(balls).toHaveLength(16)
+      expect(balls[0].pos.x).toBeLessThanOrEqual(T.headString)
+    }
+  })
+
+  it('八球:现有摆法不变', () => {
+    const balls = rackBalls(T, 'eightball')
+    expect(balls).toHaveLength(16)
+    expect(balls.find((b) => b.id === 8)!.pos.y).toBeCloseTo(T.footSpot.y, 1)
+  })
+
+  // Task 2 评审确认点:八球摆法与重构前 table.ts 输出深等(位置/顺序/球号)
+  it('八球:与原实现摆法逐球一致(位置/顺序/球号)', () => {
+    const balls = rackBalls(T, 'eightball')
+    // 重构前原实现(公式同):spacing=2R+0.2,dy=spacing*sin60°,
+    // 第 i 排 x = footSpot.x - i*dy,行内 y = footSpot.y - (i*spacing)/2 + j*spacing
+    const expected: Array<[number, number, number]> = [
+      [0, 225, 225],
+      [1, 675, 225],
+      [2, 652.310134, 211.9],
+      [3, 652.310134, 238.1],
+      [4, 629.620269, 198.8],
+      [8, 629.620269, 225],
+      [5, 629.620269, 251.2],
+      [6, 606.930403, 185.7],
+      [15, 606.930403, 211.9],
+      [9, 606.930403, 238.1],
+      [10, 606.930403, 264.3],
+      [11, 584.240538, 172.6],
+      [12, 584.240538, 198.8],
+      [13, 584.240538, 225],
+      [14, 584.240538, 251.2],
+      [7, 584.240538, 277.4]
+    ]
+    expect(balls.map((b) => b.id)).toEqual(expected.map((e) => e[0]))
+    balls.forEach((b, i) => {
+      expect(b.pos.x).toBeCloseTo(expected[i][1], 5)
+      expect(b.pos.y).toBeCloseTo(expected[i][2], 5)
+    })
   })
 })

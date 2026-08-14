@@ -216,7 +216,7 @@ describe('chooseBreakShot 开球', () => {
   })
 
   it('开球引擎实测：撞到球堆且有球碰库/进袋（开球不犯规）', () => {
-    const balls = rackBalls(table)
+    const balls = rackBalls(table, 'eightball')
     const shot = chooseBreakShot(table, () => 0.5)
     const sim = createSimulation(balls, table)
     shoot(sim, shot.dir, shot.power)

@@ -2,8 +2,8 @@
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
 import { ballGroup } from '../types'
 import type { Ball, BallGroup } from '../types'
+import { rackBalls as tableRackBalls } from '../table'
 import type { TableGeom } from '../table'
-import { BALL_RADIUS } from '../physics/constants'
 import type { BallAppearance, BaseGameState, MatchMode, ShotOutcome } from './types'
 import { BALL_COLOR, hexRgb } from '../render/textures'
 
@@ -162,47 +162,8 @@ export function legalTargets(state: EightBallState): number[] {
   return g === 'solid' ? [1, 2, 3, 4, 5, 6, 7] : [9, 10, 11, 12, 13, 14, 15]
 }
 
-// 摆球:标准八球三角堆(原 table.ts 逻辑)。Task 4 将把多模式摆球合并进 table.ts,
-// 届时本函数迁走,此处先内联原逻辑保持行为不变
-export function rackBalls(t: TableGeom): Ball[] { return rackBallsForEightBall(t) }
-
-function rackBallsForEightBall(t: TableGeom): Ball[] {
-  // 标准摆球：1 号顶点、8 号第三排居中、两底角一全色一花色（原排列两底角 11/15 同为花色球）
-  const RACK_ORDER: number[][] = [
-    [1],
-    [2, 3],
-    [4, 8, 5],
-    [6, 15, 9, 10],
-    [11, 12, 13, 14, 7]
-  ]
-  const balls: Ball[] = []
-  const spacing = BALL_RADIUS * 2 + 0.2
-  const dy = spacing * Math.sin(Math.PI / 3)
-  // 白球必须放在数组首位：engine 的 shoot/placeCueBall 与 GameCanvas 均以 balls[0] 作为白球
-  balls.push({
-    id: 0,
-    pos: { ...t.headSpot },
-    vel: { x: 0, y: 0 },
-    radius: BALL_RADIUS,
-    inPlay: true
-  })
-  RACK_ORDER.forEach((row, i) => {
-    row.forEach((id, j) => {
-      balls.push({
-        id,
-        // 球堆在右侧：从 footSpot 向左逐行延伸（1 号顶点朝左对开球端），行内沿 y 展开
-        pos: {
-          x: t.footSpot.x - i * dy,
-          y: t.footSpot.y - (i * spacing) / 2 + j * spacing
-        },
-        vel: { x: 0, y: 0 },
-        radius: BALL_RADIUS,
-        inPlay: true
-      })
-    })
-  })
-  return balls
-}
+// 摆球:转发 table.ts 的多模式摆球(模块接口保持单参,Task 4 合并后原内联逻辑已迁走)
+export function rackBalls(t: TableGeom): Ball[] { return tableRackBalls(t, 'eightball') }
 
 export function ballStyle(id: number): BallAppearance {
   const stripe = id >= 9 && id <= 15
