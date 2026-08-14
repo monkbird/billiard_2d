@@ -307,6 +307,7 @@ export default function App() {
       />
       <GameCanvas
         sim={simRef.current!}
+        rule={gameState.rule}
         controlMode={settings.control}
         enabled={inputEnabled}
         // 自由球（含白球在桌的非落袋犯规）与开球阶段都可摆放；否则非落袋犯规后玩家无法摆自由球

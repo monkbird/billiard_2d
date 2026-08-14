@@ -3,6 +3,11 @@
 // 即徽标朝向观察者的方向）。渲染层按球面姿态矩阵逐像素采样。
 // 徽标（白圆片+数字）以极点为中心画入球冠区域——数字是球面图案的一部分，
 // 随姿态投影连续滚动，不存在平面贴花的"翘开/跳变/白区不包球"问题。
+// 外观解耦：本模块只消费 BallAppearance 外观对象（基色/stripe/badge 均来自
+// RULES[rule].ballStyle(id) 的分发结果），不感知具体规则/色表——斯诺克纯红与
+// SN_COLORS 分支落在 snooker.ts 的 ballStyle（Task 17），纹理层无需规则分支。
+
+import type { BallAppearance } from '../rules/types'
 
 export const TEX_W = 512
 export const TEX_H = 256
@@ -35,26 +40,25 @@ function setPx(t: BallTexture, u: number, v: number, c: [number, number, number]
   t.data[i + 3] = 255
 }
 
-// 底色 + 花色赤道色带（纯数组数据，无 DOM 依赖，可单测）
-export function fillBase(id: number): BallTexture {
+// 底色 + 花色赤道色带（纯数组数据，无 DOM 依赖，可单测）。
+// 基色/stripe 由外观对象决定（基色即 style.base，花色与否即 style.stripe）
+export function fillBase(style: BallAppearance): BallTexture {
   const t: BallTexture = { w: TEX_W, h: TEX_H, data: new Uint8ClampedArray(TEX_W * TEX_H * 4) }
-  const stripe = id >= 9 && id <= 15
-  const solid: [number, number, number] = id === 8
-    ? [28, 30, 34]
-    : id === 0 ? [248, 245, 236] : hexRgb(BALL_COLOR[id])
+  const stripe = style.stripe === true
+  const solid: [number, number, number] = style.base
   const white: [number, number, number] = [248, 245, 236]
   for (let v = 0; v < TEX_H; v++) {
     // 纬度 0..π（0=+z 极点）；两极微暗增强球体感
     const lat = (v / TEX_H) * Math.PI
     const shade = 1 - 0.06 * (Math.sin(lat) ** 2)
-    // 花色：白底 + 赤道色带；全色/8号：纯底色。色带羽化 2 行
+    // 花色：白底 + 赤道色带；全色：纯底色。色带羽化 2 行
     let c: [number, number, number]
     if (stripe && Math.abs(lat - Math.PI / 2) < BAND_RAD - 0.02) {
-      c = hexRgb(BALL_COLOR[id])
+      c = style.base
     } else if (stripe && Math.abs(lat - Math.PI / 2) < BAND_RAD) {
       // 羽化：与白底线性过渡
       const k = (BAND_RAD - Math.abs(lat - Math.PI / 2)) / 0.02
-      const b = hexRgb(BALL_COLOR[id])
+      const b = style.base
       c = [
         Math.round(white[0] + (b[0] - white[0]) * k),
         Math.round(white[1] + (b[1] - white[1]) * k),
@@ -152,10 +156,11 @@ export function paintBadgeImage(id: number, size = 192, back = false): Uint8Clam
 }
 
 // 完整纹理：底色 + 正反两面徽标（编号球，双面数字——滚动到背面仍可读）。
+// 外观（基色/stripe/badge）由 style 决定：badge=false（如斯诺克纯色球）不印号码。
 // DOM 依赖仅在此函数（浏览器首次渲染时调用一次）
-export function buildBallTexture(id: number): BallTexture {
-  const t = fillBase(id)
-  if (id !== 0) {
+export function buildBallTexture(style: BallAppearance, id: number): BallTexture {
+  const t = fillBase(style)
+  if (style.badge !== false && id !== 0) {
     stampBadge(t, paintBadgeImage(id))
     stampBadge(t, paintBadgeImage(id, 192, true), 192, true)
   }

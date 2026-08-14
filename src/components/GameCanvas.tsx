@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Simulation } from '../game/physics/engine'
 import { isSettled, placeCueBall, shoot, stepSimulation } from '../game/physics/engine'
+import { createTable } from '../game/table'
 import type { TableGeom } from '../game/table'
 import type { Ball } from '../game/types'
-import type { ShotOutcome } from '../game/rules/types'
+import { RULES } from '../game/rules'
+import type { Rule, ShotOutcome } from '../game/rules/types'
 import { predictShot } from '../game/prediction/trajectory'
 import type { PredictionResult } from '../game/prediction/trajectory'
 import { MAX_SHOT_SPEED } from '../game/physics/constants'
@@ -112,8 +114,10 @@ export function drawTable(ctx: CanvasRenderingContext2D, table: TableGeom, w: nu
 }
 
 // ---- 球面纹理映射渲染（业界标准正交投影逐像素球面采样）----
-// 纹理与光照表缓存：首次渲染时生成（依赖浏览器 canvas 绘制数字徽标）
-let ballTextures: BallTexture[] | null = null
+// 规则键控纹理缓存：每玩法一套（八球 16 张——白球+1-15；斯诺克登记后 22 张——白球+1-15 红+16-21 彩）。
+// 纹理数 = 该规则摆球数（rackBalls 含白球，id 0..N-1 连续）；外观按 RULES[rule].ballStyle(id) 分发，
+// 纹理层只消费外观对象不感知规则色表（斯诺克纯红/SN_COLORS 分支落在 snooker.ts 的 ballStyle）。
+// 光照表缓存：首次渲染时生成
 let lightTable: Float32Array | null = null
 
 const LIGHT_TBL = 64
@@ -121,10 +125,26 @@ const LIGHT_HALF = LIGHT_TBL / 2
 const INV_2PI = 1 / (Math.PI * 2)
 const INV_PI = 1 / Math.PI
 
-function getBallTextures(): BallTexture[] {
-  if (!ballTextures) ballTextures = Array.from({ length: 16 }, (_, i) => buildBallTexture(i))
-  return ballTextures
+const ballTextureCache: Partial<Record<Rule, BallTexture[]>> = {}
+const countTable = createTable() // 纹理数派生用（与运行期 table 解耦，模块级纯数据）
+
+// 按规则取纹理引用（命中缓存返回同一数组；未生成则惰性生成）：
+// 运行期每帧只做一次 map 取值，玩法切换不触发 22 张离屏纹理的批量生成
+function getBallTextures(rule: Rule): BallTexture[] {
+  const cached = ballTextureCache[rule]
+  if (cached) return cached
+  const mod = RULES[rule as keyof typeof RULES]
+  if (!mod) throw new Error(`未登记规则 ${rule}：无法生成球面纹理`)
+  const list = Array.from({ length: mod.rackBalls(countTable).length }, (_, i) =>
+    buildBallTexture(mod.ballStyle(i), i)
+  )
+  ballTextureCache[rule] = list
+  return list
 }
+
+// 启动预热：对全部已登记规则各生成一套纹理（未来规则登记后自动纳入，无需改动此处），
+// 避免玩法切换瞬间批量生成离屏纹理导致帧率骤降
+for (const rule of Object.keys(RULES) as Rule[]) getBallTextures(rule)
 
 function getLightTable(): Float32Array {
   if (!lightTable) lightTable = buildLightTable(LIGHT_TBL)
@@ -132,8 +152,9 @@ function getLightTable(): Float32Array {
 }
 
 // table 参数为后续任务预留（定位/辅助线需读取球桌几何），tsconfig 开启 noUnusedParameters，故以下划线开头
+// rule：当前玩法——球面纹理按规则键控（外观经 RULES[rule].ballStyle(id) 分发）
 // dpr：devicePixelRatio——getImageData/putImageData 按设备像素寻址
-export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: TableGeom, dpr = 1): void {
+export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: TableGeom, rule: Rule, dpr = 1): void {
   const x = MARGIN + ball.pos.x
   const y = MARGIN + ball.pos.y
   const r = ball.radius
@@ -156,7 +177,7 @@ export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: Tabl
   const size = Math.ceil(rd * 2) + pad * 2
   const img = ctx.getImageData(ox, oy, size, size)
   const out = img.data
-  const tex = getBallTextures()[ball.id]
+  const tex = getBallTextures(rule)[ball.id]
   const td = tex.data
   const tw = tex.w
   const th = tex.h
@@ -369,6 +390,7 @@ const STRIKE_MS = 130
 
 interface GameCanvasProps {
   sim: Simulation
+  rule: Rule                         // 当前玩法：球面纹理按规则键控（RULES[rule].ballStyle 分发外观）
   controlMode: 'drag' | 'point'      // 操作方式
   enabled: boolean                   // 是否允许输入（回合等待中才 true）
   cueInHand: boolean                 // 自由球/开球摆放模式（白球掉袋或 phase==='break' 时 true）
@@ -381,7 +403,7 @@ interface GameCanvasProps {
 
 interface AimState { dir: Vec2; power: number; dragging: boolean; tip: { x: number; y: number } }
 
-export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onFire, sound }: GameCanvasProps) {
+export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onFire, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
@@ -394,6 +416,8 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   const placedOnceRef = useRef(false)
   const cueInHandRef = useRef(cueInHand)
   const cueConstraintRef = useRef(cueConstraint)
+  // rule 经 ref 供 draw loop 读取：玩法切换（纹理已预热）下一帧即生效，不重建监听器/画布
+  const ruleRef = useRef(rule)
   // 摆放失败提示（自由球摆进非法位置时短暂显示）。
   // 文本经 noticeRef 供 loop 读取，state 仅用于触发重渲染（主 effect 依赖不含它，不重建监听器）
   const [, setNotice] = useState<string | null>(null)
@@ -408,6 +432,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     enabledRef.current = enabled
     cueInHandRef.current = cueInHand
     cueConstraintRef.current = cueConstraint
+    ruleRef.current = rule
   })
 
   const showNotice = (text: string) => {
@@ -672,7 +697,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
       for (const b of sim.balls) {
-        if (b.inPlay) drawBall(ctx, b, sim.table, dprRef.current)
+        if (b.inPlay) drawBall(ctx, b, sim.table, ruleRef.current, dprRef.current)
       }
       // 摆放失败提示条（顶部居中，2.5s 自动消失）
       if (noticeRef.current) {
