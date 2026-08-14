@@ -15,7 +15,7 @@ describe('generateRoomCode', () => {
 })
 
 const ball = (id: number, x: number, y: number): Ball => ({ id, pos: { x, y }, vel: { x: 0, y: 0 }, radius: 13, inPlay: true })
-const gs: GameState = { mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0 }
+const gs: GameState = { rule: 'eightball', mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0 }
 
 describe('协议编解码', () => {
   it('对局层消息 round-trip', () => {
