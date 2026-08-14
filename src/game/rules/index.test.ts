@@ -7,4 +7,9 @@ describe('RULES 注册表', () => {
     expect(s.rule).toBe('eightball')
     expect(s.phase).toBe('break')
   })
+
+  it('nineball 已登记,createGame 判别正确', () => {
+    const s = RULES.nineball.createGame('ai')
+    expect(s.rule).toBe('nineball')
+  })
 })

@@ -1,7 +1,7 @@
 // 单局统计：跨杆累计（犯规/连杆/进球/开球绝杀/分差），供对局记录与成就判定使用。
 // 统计与规则状态（GameState）分离——applyShot 保持纯规则流转，累计在 App 层逐杆调用
 import { ballGroup } from '../types'
-import type { GameState } from '../rules/eightball'
+import type { GameState } from '../rules/types'
 import type { ShotOutcome } from '../rules/types'
 
 export interface MatchStats {
@@ -95,13 +95,15 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
     stats.potRun[me] = 0
   } else if (myPotted > 0) {
     // 上一杆为得分杆（streak>0）则延续连击，否则新起点
-    stats.potRun[me] = prev.streak > 0 ? stats.potRun[me] + myPotted : myPotted
+    // 非八球无 streak 字段（九球连杆语义阶段 7 随规则统计接入），按 0 处理
+    const prevStreak = prev.rule === 'eightball' ? prev.streak : 0
+    stats.potRun[me] = prevStreak > 0 ? stats.potRun[me] + myPotted : myPotted
     stats.maxPotRun[me] = Math.max(stats.maxPotRun[me], stats.potRun[me])
   } else {
     stats.potRun[me] = 0
   }
 
-  stats.maxStreak[me] = Math.max(stats.maxStreak[me], next.streak)
+  stats.maxStreak[me] = Math.max(stats.maxStreak[me], next.rule === 'eightball' ? next.streak : 0)
   const lead = next.scores[me] - next.scores[opp]
   stats.minLead[me] = Math.min(stats.minLead[me], lead)
   stats.maxLead[me] = Math.max(stats.maxLead[me], lead)
@@ -145,6 +147,8 @@ export function buildMatchRecord(
 ): MatchRecord {
   const pocketedCounts: [number, number] = [0, 0]
   for (const id of state.pocketed) {
+    // 非八球无归属信息（pocketed 为公共列表），按组归口统计阶段 7+ 随规则接入
+    if (state.rule !== 'eightball') continue
     const g = ballGroup(id)
     if (state.groups[0] === g) pocketedCounts[0]++
     else if (state.groups[1] === g) pocketedCounts[1]++

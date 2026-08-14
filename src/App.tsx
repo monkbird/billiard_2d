@@ -9,9 +9,9 @@ import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
 import { createTable } from './game/table'
 import { RULES, isRegisteredRule } from './game/rules'
-import type { RegisteredRule } from './game/rules'
+import type { RegisteredRule, RuleModule } from './game/rules'
 import { countRemaining } from './game/rules/eightball'
-import type { GameState } from './game/rules/eightball'
+import type { GameState } from './game/rules/types'
 import type { Rule, ShotOutcome } from './game/rules/types'
 import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
 import type { Difficulty } from './game/ai/aiPlayer'
@@ -39,6 +39,13 @@ function resolveRule(rule: Rule): RegisteredRule {
   if (isRegisteredRule(rule)) return rule
   console.warn(`未登记玩法 ${rule}，回退 eightball`)
   return 'eightball'
+}
+
+// 对局状态内 rule 恒为已登记（建局入口 resolveRule 兜底；applyShot/confirmCuePlaced
+// 均保持同规则流转），由窄注册表索引返回该规则模块（结构同 GameCanvas 的
+// RULES[rule as keyof typeof RULES] 纹理分发；未登记属防御分支，实际不会触发）
+function ruleModule(rule: Rule): RuleModule<GameState> {
+  return RULES[isRegisteredRule(rule) ? rule : 'eightball']
 }
 
 export default function App() {
@@ -101,7 +108,7 @@ export default function App() {
       shoot(simRef.current!, m.dir, m.power, m.tip)
     } else if (m.type === 'place-cue') {
       placeCueBall(simRef.current!, m.pos, 'free')
-      setGameState((prev) => RULES[prev.rule].confirmCuePlaced?.(prev) ?? prev)
+      setGameState((prev) => ruleModule(prev.rule).confirmCuePlaced?.(prev) ?? prev)
     } else if (m.type === 'hello') {
       // 仅 host 处理 hello（服务器在 join 成功时只向 host 通知；guest 收到 host 的 hello 应忽略，
       // 否则会反向回发 state 造成对局状态被 guest 覆盖）
@@ -168,7 +175,7 @@ export default function App() {
       simRef.current!.balls[0].inPlay = false
     }
     const prev = gameStateRef.current
-    const next = RULES[prev.rule].applyShot(prev, outcome)
+    const next = ruleModule(prev.rule).applyShot(prev, outcome)
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
     setGameState(next)
@@ -197,7 +204,7 @@ export default function App() {
 
   // 自由球摆放确认：本地流转阶段；guest 追加发送 place-cue 让 host 同步摆放
   const onCuePlaced = useCallback((pos: Vec2) => {
-    setGameState((prev) => RULES[prev.rule].confirmCuePlaced?.(prev) ?? prev)
+    setGameState((prev) => ruleModule(prev.rule).confirmCuePlaced?.(prev) ?? prev)
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'place-cue', pos })
   }, [])
 
@@ -226,7 +233,11 @@ export default function App() {
     const cue = sim.balls[0]
     // 己方 7 球清完后改为瞄准 8 号：否则目标过滤（ballGroup(b.id) === group）找不到任何球，
     // AI 永远打安全球、对局永不结束
-    const group = countRemaining(gameState, 1) === 0 ? 'eight' : gameState.groups[1] ?? 'solid'
+    // 阶段 2-5 AI 暂用八球花色语义：非八球（九球）无 groups，目标按 'solid' 过滤——
+    // AI 会打错球（犯规但规则流转继续，玩家可见 AI 弱），九球 AI 阶段 7 接入
+    const group = gameState.rule !== 'eightball'
+      ? 'solid'
+      : countRemaining(gameState, 1) === 0 ? 'eight' : gameState.groups[1] ?? 'solid'
     const timer = window.setTimeout(() => {
       // 防御性 re-check：思考窗口内若玩家已抢先击球（shotActive 为真）或对局已结束，
       // 放弃本次出杆，避免与玩家击球双击导致 events 被清空、进袋记录丢失

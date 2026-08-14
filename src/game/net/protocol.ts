@@ -7,7 +7,7 @@ export function generateRoomCode(): string {
 
 import type { Vec2 } from '../physics/vec'
 import type { Ball } from '../types'
-import type { GameState } from '../rules/eightball'
+import type { GameState } from '../rules/types'
 
 export type PeerMsg =
   | { type: 'hello'; role: 'host' | 'guest' }
@@ -62,17 +62,23 @@ function isBall(v: unknown): v is Ball {
   const b = v as Record<string, unknown>
   return isNum(b.id) && isVec(b.pos) && isVec(b.vel) && isNum(b.radius) && typeof b.inPlay === 'boolean'
 }
+// 判别联合按 rule 校验变体字段：八球查 groups/streak，九球查 onBreak；
+// 未登记规则拒绝（防伪造/演进期畸形载荷）。公共字段统一先查
 function isGameState(v: unknown): v is GameState {
   if (!v || typeof v !== 'object') return false
   const g = v as Record<string, unknown>
-  return isStr(g.mode) && isStr(g.phase) &&
+  if (g.rule !== 'eightball' && g.rule !== 'nineball') return false
+  const baseOk = isStr(g.mode) && isStr(g.phase) &&
     (g.currentPlayer === 0 || g.currentPlayer === 1) &&
-    Array.isArray(g.groups) && g.groups.length === 2 &&
     Array.isArray(g.pocketed) && g.pocketed.every(isNum) &&
     (g.winner === null || g.winner === 0 || g.winner === 1) &&
     isStr(g.message) && typeof g.needsRerack === 'boolean' &&
-    Array.isArray(g.scores) && g.scores.length === 2 && g.scores.every(isNum) &&
-    isNum(g.streak)
+    Array.isArray(g.scores) && g.scores.length === 2 && g.scores.every(isNum)
+  if (!baseOk) return false
+  if (g.rule === 'eightball') {
+    return Array.isArray(g.groups) && g.groups.length === 2 && isNum(g.streak)
+  }
+  return typeof g.onBreak === 'boolean'
 }
 
 function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {

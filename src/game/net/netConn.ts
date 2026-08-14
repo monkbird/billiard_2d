@@ -2,7 +2,7 @@
 import { decodeServer, decodePeer, encode } from './protocol'
 import type { ClientMsg, PeerMsg } from './protocol'
 import type { Ball } from '../types'
-import type { GameState } from '../rules/eightball'
+import type { GameState } from '../rules/types'
 
 export interface SocketLike {
   send(d: string): void
