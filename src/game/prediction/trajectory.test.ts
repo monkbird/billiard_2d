@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
-import { createSimulation, shoot, stepSimulation } from '../physics/engine'
+import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
 import { createTable } from '../table'
-import { BALL_RADIUS, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
 import { vDot, vNorm } from '../physics/vec'
 
@@ -111,6 +111,37 @@ describe('tracePath 多段反弹', () => {
     const r = tracePath({ x: 100, y: 100 }, { x: 1, y: 0 }, 2400, table, 3)
     expect(r.points.length).toBe(4) // 起点 + 3 段
     expect(r.pocket).toBeNull()
+  })
+
+  it('斜入射反射方向与引擎一致（恢复系数只衰减法向分量，反射角≠入射角）', () => {
+    // 入射方向 (0.55,-0.83) 碰顶库壁：切向 0.55 保留、法向 0.83×0.82 反转
+    // → 反射角 atan(0.83×0.82/0.55) ≈ 51.1°，而非镜面反射的 56.5°
+    const dir = { x: 0.55, y: -0.83 }
+    const r = tracePath({ x: 300, y: 300 }, dir, 2200, table, 2)
+    const seg = vNorm({ x: r.points[2].x - r.points[1].x, y: r.points[2].y - r.points[1].y })
+    const expectAngle = Math.atan((0.83 * RESTITUTION_RAIL) / 0.55)
+    expect(Math.atan2(seg.y, seg.x)).toBeCloseTo(expectAngle, 2)
+  })
+
+  it('多段反弹：预测碰库点与引擎实际一致（子步离散容差 12px）', () => {
+    // 斜入射 2200 速度连续碰顶/底/右库壁：旧镜面模型第二段偏差 65px、第三段 117px
+    const dir = { x: 0.55, y: -0.83 }
+    const speed = 2200
+    const sim = createSimulation([{ id: 0, pos: { x: 300, y: 300 }, vel: { x: 0, y: 0 }, radius: BALL_RADIUS, inPlay: true }], table)
+    shoot(sim, dir, speed / 2400)
+    const railX: number[] = []
+    for (let i = 0; i < 3000 && !isSettled(sim); i++) {
+      const before = sim.events.length
+      stepSimulation(sim, 1 / 60)
+      for (let e = before; e < sim.events.length; e++) {
+        if (sim.events[e].type === 'rail') railX.push(sim.balls[0].pos.x)
+      }
+    }
+    expect(railX.length).toBeGreaterThanOrEqual(3)
+    const pred = tracePath({ x: 300, y: 300 }, dir, speed, table, 6)
+    expect(Math.abs(pred.points[1].x - railX[0])).toBeLessThan(12)
+    expect(Math.abs(pred.points[2].x - railX[1])).toBeLessThan(12)
+    expect(Math.abs(pred.points[3].x - railX[2])).toBeLessThan(12)
   })
 })
 

@@ -123,8 +123,9 @@ export function tracePath(
     }
     if (tRail < L) {
       pos = stop
-      d = reflectAtRail(stop, d, rails)
-      v *= RESTITUTION_RAIL
+      const refl = reflectAtRail(stop, d, rails)
+      d = refl.dir
+      v *= refl.scale
       continue
     }
     break
@@ -132,17 +133,22 @@ export function tracePath(
   return { points, pocket: null }
 }
 
-function reflectAtRail(stop: Vec2, d: Vec2, rails: Rail[]): Vec2 {
-  // 找 stop 所在 rail，用其法线反射；容差内命中多条时取第一条
+// 引擎等效反射：碰库时 v' = v − (1+e)(v·n)n——切向分量保留、法向分量 ×(−e) 反转，
+// 恢复系数只衰减法向，因此反射角 ≠ 入射角（方向更贴库壁）。
+// 旧镜面模型（法向完全反转 + 整体 ×e）在斜入射下方向系统性偏差，多段反弹被逐段放大。
+// 返回反射方向与速度缩放；容差内命中多条 rail 时取第一条
+function reflectAtRail(stop: Vec2, d: Vec2, rails: Rail[]): { dir: Vec2; scale: number } {
   for (const rail of rails) {
     const t1 = raySegmentIntersect(stop, d, rail.a, rail.b)
     if (t1 !== null && t1 < 1e-6) {
       const ab = vSub(rail.b, rail.a)
       const n = vNorm({ x: -ab.y, y: ab.x })
-      return vSub(d, vScale(n, 2 * vDot(d, n)))
+      const dRefl = vSub(d, vScale(n, vDot(d, n) * (1 + RESTITUTION_RAIL)))
+      const scale = vLen(dRefl)
+      return { dir: vScale(dRefl, 1 / scale), scale }
     }
   }
-  return d
+  return { dir: d, scale: 1 }
 }
 
 export function predictShot(
