@@ -2,7 +2,7 @@ import { ballGroup } from '../types'
 import type { Ball, BallGroup } from '../types'
 import type { Pocket, Rail, TableGeom } from '../table'
 import { FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL } from '../physics/constants'
-import { closestPointOnSegment, raySegmentIntersect, vAdd, vDist, vDot, vLen, vNorm, vRotate, vScale, vSub } from '../physics/vec'
+import { closestPointOnSegment, raySegmentIntersect, vAdd, vDist, vDot, vLen, vNorm, vReflect, vRotate, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 import { rayBallHit, tracePath } from '../prediction/trajectory'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
@@ -18,6 +18,7 @@ export interface PotCandidate {
   power: number
   potAngle: number
   viaRail: boolean
+  bankCount: number // 进袋前碰库次数（0 直射 / 1 一库 / 2 两库；反弹奖励评分用）
   score: number
   potDir: Vec2 // 目标球飞行方向（吃住位评估的碰撞物理用）
 }
@@ -87,12 +88,18 @@ export function mirrorPoint(p: Vec2, rail: Rail): Vec2 {
   return vSub(vScale(proj, 2), p)
 }
 
+// 库壁垂线法线（与引擎碰撞的逐点法线一致；反射方向对法线符号不敏感）
+function railNormal(rail: Rail): Vec2 {
+  const ab = vSub(rail.b, rail.a)
+  return vNorm({ x: -ab.y, y: ab.x })
+}
+
 export function findPotCandidates(
   cuePos: Vec2,
   balls: Ball[],
   table: TableGeom,
   group: BallGroup,
-  allowBank = false
+  maxBanks = 0 // 最多允许的反弹次数：0 直射 / 1 一库 / 2 两库
 ): PotCandidate[] {
   const R = table.ballRadius
   const candidates: PotCandidate[] = []
@@ -101,23 +108,35 @@ export function findPotCandidates(
   )
   for (const t of targets) {
     for (const pocket of table.pockets) {
-      addLineCandidate(t, pocket, pocket.pos, false, null)
-      if (allowBank) {
-        for (const rail of table.rails) {
-          addLineCandidate(t, pocket, mirrorPoint(pocket.pos, rail), true, rail)
+      addLineCandidate(t, pocket, pocket.pos, 0, null, null)
+      if (maxBanks >= 1) {
+        for (const rail1 of table.rails) {
+          addLineCandidate(t, pocket, mirrorPoint(pocket.pos, rail1), 1, rail1, null)
+          if (maxBanks >= 2) {
+            // 两库：袋口先关于 rail2 镜像、再关于 rail1 镜像（目标球碰 rail1 反射后碰 rail2 进袋）
+            for (const rail2 of table.rails) {
+              if (rail2 === rail1) continue // 同一库壁两次镜像互相抵消，无意义
+              addLineCandidate(t, pocket, mirrorPoint(mirrorPoint(pocket.pos, rail2), rail1), 2, rail1, rail2)
+            }
+          }
         }
       }
     }
   }
   return candidates.sort((a, b) => b.score - a.score)
 
-  function addLineCandidate(t: Ball, pocket: Pocket, aimPoint: Vec2, viaRail: boolean, rail: Rail | null) {
+  function addLineCandidate(t: Ball, pocket: Pocket, aimPoint: Vec2, bankCount: number, rail1: Rail | null, rail2: Rail | null) {
     const potDir = vNorm(vSub(aimPoint, t.pos))
     const potLen = vDist(aimPoint, t.pos)
-    // 翻袋必须校验碰库点落在库壁段内：袋口开口处无库壁，目标球穿过开口会滑出而非反弹
-    if (viaRail && rail) {
-      const tRail = raySegmentIntersect(t.pos, potDir, rail.a, rail.b)
+    // 反弹必须校验碰库点落在库壁段内：袋口开口处无库壁，目标球穿过开口会滑出而非反弹
+    if (bankCount >= 1 && rail1) {
+      const tRail = raySegmentIntersect(t.pos, potDir, rail1.a, rail1.b)
       if (tRail === null || tRail >= potLen) return
+      if (bankCount >= 2 && rail2) {
+        const d1 = vReflect(potDir, railNormal(rail1))
+        const q1 = vAdd(t.pos, vScale(potDir, tRail))
+        if (raySegmentIntersect(q1, d1, rail2.a, rail2.b) === null) return
+      }
     }
     if (isPathBlocked(t.pos, potDir, potLen, [0, t.id], balls, R)) return
     const ghost = vSub(t.pos, vScale(potDir, 2 * R))
@@ -127,11 +146,13 @@ export function findPotCandidates(
     if (isPathBlocked(cuePos, aimDir, aimLen, [0, t.id], balls, R)) return
     const cutAngle = Math.acos(Math.min(1, Math.max(-1, vDot(aimDir, potDir))))
     if (cutAngle > 65 * DEG) return
-    const power = viaRail ? bankRequiredPower(aimLen, potLen, cutAngle) : requiredPower(aimLen, potLen, cutAngle)
+    const power = bankCount > 0 ? bankRequiredPower(aimLen, potLen, cutAngle) : requiredPower(aimLen, potLen, cutAngle)
     // 超全力的线路：进袋窗口太窄，容易炸袋口或走位失控，不如放弃
     if (power > 0.95) return
-    const score = -cutAngle * 3 - power * 1.2 - (viaRail ? 0.8 : 0)
-    candidates.push({ ballId: t.id, pocket, aimDir, power, potAngle: cutAngle, viaRail, score, potDir })
+    // 反弹奖励半权重计入评分：多库线路值得尝试（规则层反弹进袋有额外加分），验证层兜底打不进的
+    const bankBonus = bankCount === 1 ? 30 : bankCount === 2 ? 90 : 0
+    const score = -cutAngle * 3 - power * 1.2 - (bankCount > 0 ? 0.8 : 0) + bankBonus
+    candidates.push({ ballId: t.id, pocket, aimDir, power, potAngle: cutAngle, viaRail: bankCount > 0, bankCount, score, potDir })
   }
 }
 
@@ -234,7 +255,7 @@ export function findSafetyShots(
       const power = Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimLen) / MAX_SHOT_SPEED, 0.25), 0.9)
       // 白球停点：复用进袋候选的碰撞物理（切角残留动量会让白球飞走，评分要反映）
       const pseudo: PotCandidate = {
-        ballId: t.id, pocket: table.pockets[0], aimDir, power, potAngle: 0, viaRail: false, score: 0, potDir
+        ballId: t.id, pocket: table.pockets[0], aimDir, power, potAngle: 0, viaRail: false, bankCount: 0, score: 0, potDir
       }
       const cueStop = predictCueStop(cuePos, balls, table, pseudo)
       let score = -minRailDist(cueStop, table) * 0.5 - cutAngle * 2
@@ -263,8 +284,9 @@ export function chooseAIShot(
   difficulty: Difficulty,
   random: () => number = Math.random
 ): AIShot {
-  const allowBank = difficulty === 'hard'
-  const candidates = findPotCandidates(cuePos, balls, table, group, allowBank)
+  // 反弹搜索深度按难度：easy 直射 / medium 一库 / hard 两库（反弹进袋有规则层奖励，值得搜索）
+  const maxBanks = difficulty === 'easy' ? 0 : difficulty === 'medium' ? 1 : 2
+  const candidates = findPotCandidates(cuePos, balls, table, group, maxBanks)
   let dir: Vec2
   let power: number
   if (candidates.length > 0) {

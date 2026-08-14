@@ -70,9 +70,23 @@ describe('findPotCandidates 库壁反弹（hard）', () => {
     // 白球移到侧位 (300,150)：右库壁镜像袋口的反弹线 cutAngle≈53° < 65°，
     // 底中袋直球线被挡球 (450,430) 挡住——反弹候选必然存在
     const balls = [ball(0, 300, 150), ball(1, 450, 360), ball(9, 450, 430)]
-    const cands = findPotCandidates({ x: 300, y: 150 }, balls, table, 'solid', true)
+    const cands = findPotCandidates({ x: 300, y: 150 }, balls, table, 'solid', 1)
     expect(cands.length).toBeGreaterThan(0)
     expect(cands.some((c) => c.viaRail)).toBe(true)
+  })
+
+  it('maxBanks=2 时生成两库反弹候选（连续两次镜像）', () => {
+    // 1 号 (100,110)：碰左库壁 (0,53) → 反射碰顶库壁 (94,0) → 右下角袋 (916,466)
+    // 与碰左 → 碰底 → 底中袋 均为可行两库线路（碰库点均在库壁段内、第三段过袋口）
+    const balls = [ball(0, 250, 150), ball(1, 100, 110)]
+    const cands = findPotCandidates({ x: 250, y: 150 }, balls, table, 'solid', 2)
+    expect(cands.some((c) => c.bankCount === 2)).toBe(true)
+  })
+
+  it('maxBanks=1 不生成两库候选', () => {
+    const balls = [ball(0, 250, 150), ball(1, 100, 110)]
+    const cands = findPotCandidates({ x: 250, y: 150 }, balls, table, 'solid', 1)
+    expect(cands.every((c) => c.bankCount <= 1)).toBe(true)
   })
 
 })
@@ -88,7 +102,7 @@ describe('simulatePotShot 引擎级候选验证', () => {
     // 1 号 (700,300) → 顶库壁反弹 → 右下角袋：镜像/力度修正后几何成立，
     // 但引擎实测偏出袋口（3.6° 碰撞法线偏差 × 800px 长行程被放大）——验证必须能识别
     const balls = [ball(0, 700, 425), ball(1, 700, 300)]
-    const cands = findPotCandidates({ x: 700, y: 425 }, balls, table, 'solid', true)
+    const cands = findPotCandidates({ x: 700, y: 425 }, balls, table, 'solid', 1)
     const bank = cands.find((c) => c.viaRail && c.pocket.pos.x === 916)
     expect(bank).toBeDefined()
     expect(simulatePotShot(bank!, { x: 700, y: 425 }, balls, table)).toBe(false)

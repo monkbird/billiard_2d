@@ -4,7 +4,7 @@ import type { GameState, ShotOutcome } from './eightball'
 import type { BallGroup } from '../types'
 
 function shot(partial: Partial<ShotOutcome>): ShotOutcome {
-  return { firstContactId: 1, railContact: true, pocketedIds: [], ...partial }
+  return { firstContactId: 1, railContact: true, pocketedIds: [], railContactCounts: {}, ...partial }
 }
 
 // 通用中间状态：solid 方为玩家 0，花色已定，进行中
@@ -158,5 +158,49 @@ describe('计分与连杆奖励', () => {
     const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))
     expect(s.winner).toBe(0)
     expect(s.scores[0]).toBe(720)
+  })
+})
+
+describe('反弹奖励计分', () => {
+  it('直射进球（0 库）无奖励', () => {
+    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
+    expect(s.scores[0]).toBe(100)
+  })
+
+  it('碰 1 库进球 +60', () => {
+    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 1 } }))
+    expect(s.scores[0]).toBe(160)
+  })
+
+  it('碰 2 库进球 +180，碰 3 库 +540（非线性递增）', () => {
+    const s2 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 2 } }))
+    expect(s2.scores[0]).toBe(280)
+    const s3 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 3 } }))
+    expect(s3.scores[0]).toBe(640)
+  })
+
+  it('一杆多球：奖励按每颗球分别计算', () => {
+    const s = applyShot(midState(), shot({
+      firstContactId: 2, pocketedIds: [2, 3], railContactCounts: { 2: 1, 3: 2 }
+    }))
+    expect(s.scores[0]).toBe(200 + 60 + 180) // 100×2 + 60 + 180
+  })
+
+  it('犯规进球的进球无奖励', () => {
+    const s = applyShot(midState(), shot({ firstContactId: 9, pocketedIds: [2, 9], railContactCounts: { 2: 3 } }))
+    expect(s.phase).toBe('free-ball')
+    expect(s.scores[0]).toBe(0) // 犯规 −50 扣到 0
+  })
+
+  it('8 号反弹进袋获胜：+300 + 反弹奖励', () => {
+    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
+    const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8], railContactCounts: { 8: 2 } }))
+    expect(s.winner).toBe(0)
+    expect(s.scores[0]).toBe(300 + 180)
+  })
+
+  it('碰库数超过 3 库按 3 库封顶奖励', () => {
+    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 5 } }))
+    expect(s.scores[0]).toBe(100 + 540)
   })
 })

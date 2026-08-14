@@ -53,6 +53,14 @@ export function countRemaining(state: GameState, player: 0 | 1): number {
   return Math.max(0, 7 - potted)
 }
 
+// 反弹进球奖励：进袋前碰库次数越多奖励越高（非线性鼓励多库走位）。
+// 1 库 +60、2 库 +180、3 库 +540（60 × 3^(n-1)），碰库数超过 3 按 3 封顶
+function railBonusFor(id: number, outcome: ShotOutcome): number {
+  const c = Math.min(outcome.railContactCounts?.[id] ?? 0, 3)
+  if (c < 1) return 0
+  return 60 * Math.pow(3, c - 1)
+}
+
 function gameOver(state: GameState, winner: 0 | 1, message: string): GameState {
   return { ...state, phase: 'game-over', winner, message }
 }
@@ -93,8 +101,9 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
     if (foul) return gameOver(state, opp, '犯规打进8号球，判负！')
     if (eightIsLegal) {
       const scores: [number, number] = [...state.scores]
-      scores[me] += 300 // 获胜奖励
-      return { ...gameOver(state, me, `玩家${me + 1}打进8号球，获胜！`), scores }
+      const railBonus = railBonusFor(8, outcome) // 反弹奖励（含 8 号走库）
+      scores[me] += 300 + railBonus // 获胜奖励
+      return { ...gameOver(state, me, `玩家${me + 1}打进8号球，获胜！(+${300 + railBonus} 分)`), scores }
     }
     return gameOver(state, opp, '未清完己方球打进8号，判负！')
   }
@@ -121,18 +130,24 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
     }
   }
 
-  const myPotted = pocketedOthers.filter(
+  const myPottedIds = pocketedOthers.filter(
     (id) => groups[me] === null || ballGroup(id) === groups[me]
-  ).length
+  )
+  const myPotted = myPottedIds.length
   if (myPotted > 0) {
     const streak = state.streak + 1
-    const gained = myPotted * 100 + (streak - 1) * 50 // 连杆奖：连续得分杆每杆 +50
+    // 反弹奖励：进袋前碰库的球按库数加分（鼓励多库走位）
+    const railBonus = myPottedIds.reduce((sum, id) => sum + railBonusFor(id, outcome), 0)
+    const gained = myPotted * 100 + (streak - 1) * 50 + railBonus // 连杆奖：连续得分杆每杆 +50
     const scores: [number, number] = [...state.scores]
     scores[me] += gained
+    const bonusText = railBonus > 0 ? `（含反弹奖励 +${railBonus}）` : ''
     return {
       ...state, pocketed, groups, scores, streak,
       phase: 'play',
-      message: streak > 1 ? `连杆 ×${streak}！+${gained} 分，继续击球` : `进球！+${gained} 分，继续击球`
+      message: streak > 1
+        ? `连杆 ×${streak}！+${gained} 分${bonusText}，继续击球`
+        : `进球！+${gained} 分${bonusText}，继续击球`
     }
   }
   return {

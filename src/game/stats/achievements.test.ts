@@ -40,21 +40,28 @@ const ids = (record: MatchRecord, t: Totals, unlocked: string[] = []): string[] 
   evaluateAchievements(record, t, new Set(unlocked))
 
 describe('成就定义', () => {
-  it('51 个成就，id 唯一', () => {
-    expect(ACHIEVEMENTS.length).toBe(51)
-    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(51)
+  it('66 个成就，id 唯一', () => {
+    expect(ACHIEVEMENTS.length).toBe(66)
+    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(66)
   })
 
   it('所有数值阶梯成就已归档到组', () => {
     const tiered = [
-      'grand', 'grand-2000', 'grand-3000', 'brace', 'ton-300', 'ton-400',
-      'double-pot', 'triple-pot', 'quad-pot', 'triple', 'streak-5', 'streak-7',
-      'break-pot', 'break-duo', 'break-hattrick', 'break-eight',
-      'first-win', 'veteran', 'marshal', 'ai-slayer', 'ai-slayer-20',
-      'comeback', 'epic-comeback', 'abyss', 'iron-wall', 'crush',
+      'grand', 'grand-2000', 'grand-3000', 'grand-4000', 'grand-5000',
+      'brace', 'ton-300', 'ton-400', 'ton-500',
+      'double-pot', 'triple-pot', 'quad-pot', 'quint-pot',
+      'triple', 'streak-5', 'streak-6', 'streak-7',
+      'break-pot', 'break-duo', 'break-hattrick', 'break-quad', 'break-eight',
+      'first-win', 'veteran', 'marshal', 'marshal-50',
+      'ai-slayer', 'ai-slayer-20', 'ai-terminator',
+      'comeback', 'epic-comeback', 'abyss', 'abyss-800',
+      'iron-wall', 'crush', 'crush-800',
       'bank-eight', 'side-eight', 'corner-eight', 'double-bank',
-      'lightning', 'rocket', 'tug-war', 'pvp-king', 'pvp-duel', 'pvp-ace',
-      'online-novice', 'online-ace', 'first-game', 'marathoner'
+      'lightning', 'rocket', 'blitz', 'tug-war',
+      'pvp-king', 'pvp-duel', 'pvp-ace', 'pvp-grand',
+      'online-novice', 'online-ace', 'online-master',
+      'first-game', 'marathoner', 'iron-100',
+      'pot-century', 'pot-1000'
     ]
     for (const id of tiered) {
       expect(achievementGroup(id), id).toBeTruthy()
@@ -354,9 +361,78 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ mode: 'pvp', difficulty: null, winner: 0 }), totals({ pvpWins: 5 }))).toContain('pvp-ace')
   })
 
-  it('百球大师：累计打进 100 球', () => {
+  it('百球大师 / 千球大师：累计打进 100 / 1000 球', () => {
     expect(ids(base({}), totals({ totalPots: 99 }))).not.toContain('pot-century')
     expect(ids(base({}), totals({ totalPots: 100 }))).toContain('pot-century')
+    expect(ids(base({}), totals({ totalPots: 999 }))).not.toContain('pot-1000')
+    expect(ids(base({}), totals({ totalPots: 1000 }))).toContain('pot-1000')
+  })
+
+  it('四千分 / 五千分俱乐部：单局 ≥4000 / ≥5000 分', () => {
+    expect(ids(base({ scores: [3999, 0] }), totals())).not.toContain('grand-4000')
+    expect(ids(base({ scores: [4000, 0] }), totals())).toContain('grand-4000')
+    expect(ids(base({ scores: [4999, 0] }), totals())).not.toContain('grand-5000')
+    expect(ids(base({ scores: [5000, 0] }), totals())).toContain('grand-5000')
+  })
+
+  it('单杆五百：单杆得分 ≥500', () => {
+    expect(ids(base({ bestShotScore: [499, 0] }), totals())).not.toContain('ton-500')
+    expect(ids(base({ bestShotScore: [500, 0] }), totals())).toContain('ton-500')
+  })
+
+  it('一杆五响：单杆连进 5 球', () => {
+    expect(ids(base({ maxShotPots: [4, 0] }), totals())).not.toContain('quint-pot')
+    expect(ids(base({ maxShotPots: [5, 0] }), totals())).toContain('quint-pot')
+  })
+
+  it('六连鞭：单局连击 6', () => {
+    expect(ids(base({ maxStreak: [5, 0] }), totals())).not.toContain('streak-6')
+    expect(ids(base({ maxStreak: [6, 0] }), totals())).toContain('streak-6')
+  })
+
+  it('开球大四喜：开球直接进 4 球', () => {
+    expect(ids(base({ breakPottedCount: 3 }), totals())).not.toContain('break-quad')
+    expect(ids(base({ breakPottedCount: 4 }), totals())).toContain('break-quad')
+  })
+
+  it('常胜大帅：累计获胜 50 局', () => {
+    expect(ids(base({ winner: 0 }), totals({ wins: 49 }))).not.toContain('marshal-50')
+    expect(ids(base({ winner: 0 }), totals({ wins: 50 }))).toContain('marshal-50')
+  })
+
+  it('AI 终结者：累计击败 AI 50 次', () => {
+    expect(ids(base({ mode: 'ai' }), totals({ aiWins: 49 }))).not.toContain('ai-terminator')
+    expect(ids(base({ mode: 'ai' }), totals({ aiWins: 50 }))).toContain('ai-terminator')
+  })
+
+  it('涅槃重生：落后 ≥800 分翻盘获胜', () => {
+    expect(ids(base({ minLead: [-799, 0] }), totals())).not.toContain('abyss-800')
+    expect(ids(base({ minLead: [-800, 0] }), totals())).toContain('abyss-800')
+  })
+
+  it('无敌压制：领先 ≥800 分获胜', () => {
+    expect(ids(base({ maxLead: [799, 0] }), totals())).not.toContain('crush-800')
+    expect(ids(base({ maxLead: [800, 0] }), totals())).toContain('crush-800')
+  })
+
+  it('电光石火：4 杆以内获胜', () => {
+    expect(ids(base({ shots: 5 }), totals())).not.toContain('blitz')
+    expect(ids(base({ shots: 4 }), totals())).toContain('blitz')
+  })
+
+  it('百战铁人：累计完成 100 局', () => {
+    expect(ids(base({}), totals({ games: 99 }))).not.toContain('iron-100')
+    expect(ids(base({}), totals({ games: 100 }))).toContain('iron-100')
+  })
+
+  it('同屏至尊：双人模式获胜 10 局', () => {
+    expect(ids(base({ mode: 'pvp', difficulty: null, winner: 0 }), totals({ pvpWins: 9 }))).not.toContain('pvp-grand')
+    expect(ids(base({ mode: 'pvp', difficulty: null, winner: 0 }), totals({ pvpWins: 10 }))).toContain('pvp-grand')
+  })
+
+  it('网络宗师：联机本机获胜 10 局', () => {
+    expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 9 }))).not.toContain('online-master')
+    expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 10 }))).toContain('online-master')
   })
 
   it('已解锁的成就不再重复返回', () => {
