@@ -524,6 +524,8 @@ body {
 .rec-date { color: var(--brass-dim); white-space: nowrap; }
 .rec-line { color: var(--cream); }
 
+.menu-stats-row { display: flex; gap: 8px; margin-top: 8px; }
+.menu-stats-row .stats-btn { flex: 1; }
 .stats-btn {
   padding: 9px 34px;
   border-radius: 10px;

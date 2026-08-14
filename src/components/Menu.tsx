@@ -59,8 +59,10 @@ export default function Menu({ onStart, onStats, onOnline }: {
         </label>
       </div>
       <button className="start-btn" onClick={() => onStart({ mode, difficulty, control, sound })}>开始游戏</button>
-      <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
-      <button className="stats-btn" onClick={onOnline}>局域网联机</button>
+      <div className="menu-stats-row">
+        <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
+        <button className="stats-btn" onClick={onOnline}>局域网联机</button>
+      </div>
       <p className="menu-hint">规则：开球后首个进袋球定花色 · 打进己方球继续 · 犯规对方自由球 · 8 号最后打进获胜</p>
     </div>
   )
