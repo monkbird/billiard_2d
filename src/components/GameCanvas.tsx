@@ -6,6 +6,8 @@ import type { Ball } from '../game/types'
 import type { ShotOutcome } from '../game/rules/eightball'
 import { predictShot } from '../game/prediction/trajectory'
 import type { PredictionResult } from '../game/prediction/trajectory'
+import { K_ROLL, K_SIDE, MAX_SHOT_SPEED } from '../game/physics/constants'
+import { adjustTip, tipLabel } from '../game/input/tip'
 import type { Vec2 } from '../game/physics/vec'
 import { vDist, vNorm, vSub } from '../game/physics/vec'
 import type { SoundFX } from '../game/audio/sound'
@@ -13,6 +15,15 @@ import { buildBallTexture, buildLightTable } from '../game/render/textures'
 import type { BallTexture } from '../game/render/textures'
 
 const MARGIN = 40
+
+// 预测用初始自旋：与 shoot 同公式（z = K_SIDE·tip.x·v0、f = K_ROLL·tip.y·v0、v0 = power·MAX_SHOT_SPEED）。
+// 简化实现：直接以击球瞬间的初始 spin 传入 predictShot 的 cueSpin（其语义为触球时刻的残余 spin，
+// 行程中 z/f 已按摩擦衰减）——白球触球前行程短、衰减差异小，预测线为动态显示，此近似可接受
+function tipSpin(tip: { x: number; y: number } | undefined, power: number): { z: number; f: number } | undefined {
+  if (!tip || (tip.x === 0 && tip.y === 0)) return undefined
+  const v0 = power * MAX_SHOT_SPEED
+  return { z: K_SIDE * tip.x * v0, f: K_ROLL * tip.y * v0 }
+}
 
 export function drawTable(ctx: CanvasRenderingContext2D, table: TableGeom, w: number, h: number): void {
   const fx = MARGIN
@@ -253,7 +264,8 @@ export function drawPrediction(
   ctx: CanvasRenderingContext2D,
   pred: PredictionResult | null,
   _table: TableGeom,
-  power: number
+  power: number,
+  tipText = ''
 ): void {
   if (!pred) return
   const off = (p: { x: number; y: number }) => ({ x: MARGIN + p.x, y: MARGIN + p.y })
@@ -292,6 +304,21 @@ export function drawPrediction(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(label, 98, 19)
+  // 杆法标签（力度胶囊右侧，复用同款胶囊）：中心击点显示「中心」，组合杆法如「高杆·左塞」
+  const tipLabelText = tipText || '中心'
+  ctx.font = '600 12px "Segoe UI", "Microsoft YaHei", sans-serif'
+  const tcw = ctx.measureText(tipLabelText).width + 24
+  ctx.fillStyle = 'rgba(12, 14, 11, 0.72)'
+  ctx.beginPath()
+  ctx.roundRect(144, 8, tcw, 22, 11)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(201, 165, 92, 0.35)'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.fillStyle = 'rgba(236, 212, 155, 0.92)'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(tipLabelText, 144 + tcw / 2, 19)
 }
 
 function strokePoly(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[]): void {
@@ -310,36 +337,39 @@ export function cuePullBack(power: number): number {
 }
 
 // 以白球为原点、击球方向为 +x 绘制球杆（杆头细、后把粗的木纹梯形杆身 + 铜箍 + 皮头）
-export function drawCueStick(ctx: CanvasRenderingContext2D, cuePos: Vec2, dir: Vec2, pullBack: number, ballR: number, alpha = 1): void {
+// tip 偏移：杆头对准击球点——ty 沿杆方向（高杆前移、低杆后缩）、tx 垂直（左右塞平移）
+export function drawCueStick(ctx: CanvasRenderingContext2D, cuePos: Vec2, dir: Vec2, pullBack: number, ballR: number, alpha = 1, tip?: { x: number; y: number }): void {
   ctx.save()
   ctx.globalAlpha = alpha
   ctx.translate(MARGIN + cuePos.x, MARGIN + cuePos.y)
   ctx.rotate(Math.atan2(dir.y, dir.x))
-  const tip = -(ballR + 5 + pullBack) // 皮头最前端（靠近白球一侧）
-  const butt = tip - CUE_LEN
+  const tx = (tip?.x ?? 0) * ballR // 垂直杆向偏移（塞）
+  const ty = (tip?.y ?? 0) * ballR // 沿杆向偏移（高杆 +、低杆 −）
+  const tipEnd = -(ballR + 5 + pullBack) + ty // 皮头最前端（靠近白球一侧）
+  const butt = tipEnd - CUE_LEN
   // 杆身木质渐变（梯形：头 2.6px 半宽，尾 5.4px 半宽）
-  const grad = ctx.createLinearGradient(tip, 0, butt, 0)
+  const grad = ctx.createLinearGradient(tipEnd, tx, butt, tx)
   grad.addColorStop(0, '#e0b984')
   grad.addColorStop(0.55, '#b98a52')
   grad.addColorStop(1, '#6b4226')
   ctx.fillStyle = grad
   ctx.beginPath()
-  ctx.moveTo(tip, -2.6)
-  ctx.lineTo(butt, -5.4)
-  ctx.lineTo(butt, 5.4)
-  ctx.lineTo(tip, 2.6)
+  ctx.moveTo(tipEnd, -2.6 + tx)
+  ctx.lineTo(butt, -5.4 + tx)
+  ctx.lineTo(butt, 5.4 + tx)
+  ctx.lineTo(tipEnd, 2.6 + tx)
   ctx.closePath()
   ctx.fill()
   // 后把深色缠线段
   ctx.fillStyle = 'rgba(43, 26, 14, 0.85)'
-  ctx.fillRect(butt, -5.4, 96, 10.8)
+  ctx.fillRect(butt, -5.4 + tx, 96, 10.8)
   ctx.fillStyle = 'rgba(216, 179, 106, 0.5)'
-  ctx.fillRect(butt + 96, -5, 3, 10)
+  ctx.fillRect(butt + 96, -5 + tx, 3, 10)
   // 铜箍与皮头
   ctx.fillStyle = '#e8dcc2'
-  ctx.fillRect(tip - 9, -2.9, 9, 5.8)
+  ctx.fillRect(tipEnd - 9, -2.9 + tx, 9, 5.8)
   ctx.fillStyle = '#3a6bd0'
-  ctx.fillRect(tip - 12, -2.6, 3.2, 5.2)
+  ctx.fillRect(tipEnd - 12, -2.6 + tx, 3.2, 5.2)
   ctx.restore()
 }
 
@@ -354,18 +384,18 @@ interface GameCanvasProps {
   cueConstraint: 'free' | 'behind-head-string'
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
-  onFire?: (dir: Vec2, power: number) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）
+  onFire?: (dir: Vec2, power: number, tip: { x: number; y: number }) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）
   sound: SoundFX                     // 帧内新事件时触发音效
 }
 
-interface AimState { dir: Vec2; power: number; dragging: boolean }
+interface AimState { dir: Vec2; power: number; dragging: boolean; tip: { x: number; y: number } }
 
 export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onFire, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
   // 出杆动画：fire 时记录方向/力度/时刻/白球位置，loop 里按 STRIKE_MS 加速收杆后清除
-  const cueAnimRef = useRef<{ dir: Vec2; power: number; t0: number; pos: Vec2 } | null>(null)
+  const cueAnimRef = useRef<{ dir: Vec2; power: number; t0: number; pos: Vec2; tip: { x: number; y: number } } | null>(null)
   const shotFiredRef = useRef(false)
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
@@ -385,19 +415,27 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     return { x: (e.clientX - rect.left) * scaleX - MARGIN, y: (e.clientY - rect.top) * scaleY - MARGIN }
   }
 
+  // 统一预瞄线刷新：按当前 dir/power/tip 计算预测——tip 经 tipSpin 以初始自旋近似传入
+  // （predictShot 的 cueSpin 语义为触球时刻残余自旋；行程短、衰减差异小，动态预测线可接受）
+  const refreshPrediction = () => {
+    const aim = aimRef.current
+    if (!aim || aim.power <= 0.02) {
+      predRef.current = null
+      return
+    }
+    predRef.current = predictShot(sim.balls[0].pos, sim.balls, sim.table, aim.dir, aim.power, 3, tipSpin(aim.tip, aim.power))
+  }
+
   const updateAim = (p: { x: number; y: number }) => {
     const cue = sim.balls[0]
+    const tip = aimRef.current?.tip ?? { x: 0, y: 0 } // 保留已调杆法，初次瞄准为中心
     if (controlMode === 'drag') {
       const dist = vDist(cue.pos, p)
-      aimRef.current = { dir: vNorm(vSub(cue.pos, p)), power: Math.min(dist / 200, 1), dragging: true }
+      aimRef.current = { dir: vNorm(vSub(cue.pos, p)), power: Math.min(dist / 200, 1), dragging: true, tip }
     } else {
-      aimRef.current = { dir: vNorm(vSub(p, cue.pos)), power: aimRef.current?.power ?? 0.5, dragging: false }
+      aimRef.current = { dir: vNorm(vSub(p, cue.pos)), power: aimRef.current?.power ?? 0.5, dragging: false, tip }
     }
-    if (aimRef.current && aimRef.current.power > 0.02) {
-      predRef.current = predictShot(cue.pos, sim.balls, sim.table, aimRef.current.dir, aimRef.current.power)
-    } else {
-      predRef.current = null
-    }
+    refreshPrediction()
   }
 
   const fire = () => {
@@ -409,9 +447,11 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       predRef.current = null
       return
     }
-    cueAnimRef.current = { dir: aim.dir, power: aim.power, t0: performance.now(), pos: { ...sim.balls[0].pos } }
-    shoot(sim, aim.dir, aim.power)
-    onFire?.(aim.dir, aim.power)
+    cueAnimRef.current = { dir: aim.dir, power: aim.power, t0: performance.now(), pos: { ...sim.balls[0].pos }, tip: { ...aim.tip } }
+    // 中心击点传 undefined：{x:0,y:0} 会置 spin={0,0}（truthy），引擎走滑动段摩擦（常数减速度）
+    // 而非无 spin 的纯滚动指数衰减，中心击球行程会显著缩短
+    shoot(sim, aim.dir, aim.power, aim.tip.x !== 0 || aim.tip.y !== 0 ? aim.tip : undefined)
+    onFire?.(aim.dir, aim.power, aim.tip)
     aimRef.current = null
     predRef.current = null
     // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真且非静止即标记待结算。
@@ -464,7 +504,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       if (!enabledRef.current) return
       if (controlMode === 'drag') {
         if (vDist(p, cue.pos) < cue.radius * 3) {
-          aimRef.current = { dir: { x: 0, y: 1 }, power: 0, dragging: true }
+          aimRef.current = { dir: { x: 0, y: 1 }, power: 0, dragging: true, tip: { x: 0, y: 0 } }
           updateAim(p)
         } else {
           // 白球 3R 外按下：清掉残留瞄准，避免幽灵预瞄线与误击球
@@ -511,14 +551,18 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       e.preventDefault()
       const cur = aimRef.current?.power ?? 0.5
       const next = Math.min(1, Math.max(0, cur - e.deltaY * 0.001))
-      aimRef.current = { dir: aimRef.current?.dir ?? { x: 0, y: 1 }, power: next, dragging: false }
-      if (next > 0.02) {
-        predRef.current = predictShot(sim.balls[0].pos, sim.balls, sim.table, aimRef.current.dir, next)
-      } else {
-        predRef.current = null
-      }
+      aimRef.current = { dir: aimRef.current?.dir ?? { x: 0, y: 1 }, power: next, dragging: false, tip: aimRef.current?.tip ?? { x: 0, y: 0 } }
+      refreshPrediction()
     }
     const onKey = (e: KeyboardEvent) => {
+      // tip 键（W/S/A/D/X）：在 point 门控之前处理，drag/point 两种操作模式都生效。
+      // 仅瞄准中（aimRef 非空）调节击球点，随即刷新预测线（白球走位呈现杆法效果）
+      if (aimRef.current && 'wasd x'.includes(e.key.toLowerCase())) {
+        e.preventDefault()
+        aimRef.current.tip = adjustTip(aimRef.current.tip, e.key)
+        refreshPrediction()
+        return
+      }
       if (controlMode !== 'point' || !enabledRef.current || sim.shotActive) return
       // 键盘走的也是 onWheel：先 preventDefault 抑制页面滚动，再派发 {deltaY} 假事件
       if (e.key === 'ArrowUp') {
@@ -584,21 +628,34 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
         if (b.inPlay) drawBall(ctx, b, sim.table, dpr)
       }
       const cueBall = sim.balls[0]
-      if (cueBall.inPlay) drawPrediction(ctx, predRef.current, sim.table, aimRef.current?.power ?? 0)
-      // 击球杆：瞄准中随力度拉杆；出杆后按 STRIKE_MS 加速收杆
+      // 击球点红点：瞄准中叠加在白球纹理之上（tip 相对白球：y 沿击球方向、x 垂直）
+      if (cueBall.inPlay && aimRef.current) {
+        const tip = aimRef.current.tip
+        const right = { x: -aimRef.current.dir.y, y: aimRef.current.dir.x }
+        const px = cueBall.pos.x + right.x * tip.x * cueBall.radius + aimRef.current.dir.x * tip.y * cueBall.radius
+        const py = cueBall.pos.y + right.y * tip.x * cueBall.radius + aimRef.current.dir.y * tip.y * cueBall.radius
+        ctx.fillStyle = 'rgba(230, 80, 60, 0.95)'
+        ctx.beginPath()
+        ctx.arc(MARGIN + px, MARGIN + py, 4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      if (cueBall.inPlay) {
+        drawPrediction(ctx, predRef.current, sim.table, aimRef.current?.power ?? 0, aimRef.current ? tipLabel(aimRef.current.tip) : '')
+      }
+      // 击球杆：瞄准中随力度拉杆；出杆后按 STRIKE_MS 加速收杆（杆头偏移同样传 tip，对齐击球点）
       const cueAnim = cueAnimRef.current
       if (
         cueBall.inPlay && !sim.shotActive && !placingRef.current &&
         aimRef.current && aimRef.current.power > 0.02 && enabledRef.current
       ) {
-        drawCueStick(ctx, cueBall.pos, aimRef.current.dir, cuePullBack(aimRef.current.power), cueBall.radius)
+        drawCueStick(ctx, cueBall.pos, aimRef.current.dir, cuePullBack(aimRef.current.power), cueBall.radius, 1, aimRef.current.tip)
       } else if (cueAnim) {
         const k = (now - cueAnim.t0) / STRIKE_MS
         if (k >= 1) {
           cueAnimRef.current = null
         } else {
           // 加速收杆：pullBack 随 1-k² 收进，杆头末段加速触球；位置取击球瞬间快照（白球已滚离）
-          drawCueStick(ctx, cueAnim.pos, cueAnim.dir, cuePullBack(cueAnim.power) * (1 - k * k), cueBall.radius)
+          drawCueStick(ctx, cueAnim.pos, cueAnim.dir, cuePullBack(cueAnim.power) * (1 - k * k), cueBall.radius, 1, cueAnim.tip)
         }
       }
       raf = requestAnimationFrame(loop)
