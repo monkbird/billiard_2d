@@ -81,7 +81,13 @@ body {
   background: linear-gradient(180deg, #f4e8c6 15%, var(--brass) 68%, #9a7a3f);
   -webkit-background-clip: text;
   background-clip: text;
+
   color: transparent;
+}
+/* 中英混排：Cormorant Garamond 数字字面窄小，放大并微调基线使其与中文视觉等高 */
+.menu h1 .title-en {
+  font-size: 1.16em;
+  vertical-align: -0.06em;
 }
 .menu-sub {
   text-align: center;

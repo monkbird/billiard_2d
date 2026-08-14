@@ -24,7 +24,7 @@ export default function Menu({ onStart, onStats, onOnline }: {
 
   return (
     <div className="menu">
-      <h1>2D 桌面台球</h1>
+      <h1><span className="title-en">2D</span> 桌面台球</h1>
       <p className="menu-sub">EIGHT BALL · 黑八俱乐部</p>
       <div className="menu-divider">◆</div>
       <div className="menu-group">
