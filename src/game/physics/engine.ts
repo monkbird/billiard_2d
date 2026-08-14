@@ -1,7 +1,7 @@
 import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
-  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP
+  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP, SLIDE_DECEL, SPIN_DECAY
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import type { Vec2 } from './vec'
@@ -184,11 +184,48 @@ function substep(sim: Simulation, h: number): void {
     b.pos.x = vClamp(b.pos.x, minX, maxX)
     b.pos.y = vClamp(b.pos.y, minY, maxY)
   }
-  // 5. 摩擦
+  // 5. 摩擦：滑动→滚动两段模型。
+  // 接触点滑动速度 v_c = v − f（f 为 R·ω 线速度当量，滚动条件 f=v）：
+  // 滑动段（|v_c| > ε）：常数减速度 SLIDE_DECEL 同时作用于线速度与前后旋（趋近滚动）；
+  // 滚动段：指数衰减（f 保持跟随 v）；侧旋 z 独立指数衰减
   for (const b of balls) {
     if (!b.inPlay) continue
-    b.vel = vScale(b.vel, Math.exp(-FRICTION_K * h))
-    if (vLen(b.vel) < MIN_STOP_SPEED) b.vel = { x: 0, y: 0 }
+    const speed = vLen(b.vel)
+    if (speed < 1e-9) { b.vel = { x: 0, y: 0 }; b.spin = undefined; continue }
+    const dir = vScale(b.vel, 1 / speed)
+    const sp = b.spin
+    if (!sp) {
+      // 无 spin：纯滚动指数衰减（与历史行为一致）
+      const k = Math.exp(-FRICTION_K * h)
+      b.vel = vScale(b.vel, k)
+      continue
+    }
+    // 前后旋：滑动收敛到滚动
+    const vc = speed - sp.f
+    if (Math.abs(vc) > 1) {
+      const s = Math.sign(vc)
+      const dv = Math.min(SLIDE_DECEL * h, speed) // 不越过 0
+      const nv = speed - dv * s
+      if (Math.abs(nv) < 1e-6) { b.vel = { x: 0, y: 0 }; b.spin = undefined; continue }
+      // 角速度变化：平移与旋转的能量分配 d(Rω)/dt = 5/2·dv/dt（v 减小则 f 增大，趋近滚动；
+      // 摩擦在接触点做负功，转转动能的增量为平移动能变化量的 5/2 倍）。
+      // 一步内 f 将越过滚动线（|vc| ≤ 2.5·dv）时直接吸附到滚动（f=nv，vc=0）：
+      // 否则离散步长会让 vc 在滚动线两侧来回振荡（极限环），永不进入滚动段
+      if (Math.abs(vc) <= 2.5 * dv) {
+        sp.f = nv
+      } else {
+        sp.f += (dv * s) * 2.5
+      }
+      b.vel = vScale(dir, nv)
+    } else {
+      // 滚动：指数衰减，f 跟随 v
+      const k = Math.exp(-FRICTION_K * h)
+      b.vel = vScale(b.vel, k)
+      sp.f = vLen(b.vel)
+    }
+    // 侧旋独立衰减
+    sp.z *= Math.exp(-SPIN_DECAY * h)
+    if (Math.abs(sp.z) < 1e-6 && Math.abs(sp.f) < 1e-6) b.spin = undefined
   }
 }
 

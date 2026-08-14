@@ -185,3 +185,41 @@ describe('shoot 击球点与自旋', () => {
     expect(cue.spin!.f).toBeCloseTo(1.0 * 0.7 * 1200, 1)
   })
 })
+
+describe('滑动→滚动摩擦', () => {
+  it('后旋球（f<0）滑动减速并收敛到滚动（v 与 f 接近）', () => {
+    const sim = createSimulation([{ id: 0, pos: { x: 100, y: 100 }, vel: { x: 2000, y: 0 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 0, f: -600 } }], table)
+    for (let i = 0; i < 300; i++) stepSimulation(sim, 1 / 60)
+    const b = sim.balls[0]
+    // 收敛：|v - f| 远小于初始 |v - f| = 2600
+    expect(Math.abs(b.vel.x - (b.spin?.f ?? 0))).toBeLessThan(100)
+  })
+
+  it('前旋球（f>0）滑动减速收敛滚动', () => {
+    const sim = createSimulation([{ id: 0, pos: { x: 100, y: 100 }, vel: { x: 2000, y: 0 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 0, f: 2600 } }], table)
+    for (let i = 0; i < 300; i++) stepSimulation(sim, 1 / 60)
+    const b = sim.balls[0]
+    expect(Math.abs(b.vel.x - (b.spin?.f ?? 0))).toBeLessThan(100)
+  })
+
+  it('无 spin 球：滚动指数衰减（与现状一致的行程）', () => {
+    const sim = createSimulation([ball(1, 100, 100, 1500, 0)], table)
+    // 注意：从 x=100 出发 1500 px/s 的无 spin 球会在 x=874 撞右库壁反弹，
+    // 净位移（pos.x−100≈543）小于 800——用累计行程（≈v/ROLL_K≈1071）断言指数衰减模型保持
+    let traveled = 0
+    let prev = { x: 100, y: 100 }
+    for (let i = 0; i < 600 && !isSettled(sim); i++) {
+      stepSimulation(sim, 1 / 60)
+      traveled += vDist(sim.balls[0].pos, prev)
+      prev = { ...sim.balls[0].pos }
+    }
+    // 行程 ≈ v/ROLL_K（指数衰减模型）；现有测试断言行为保持
+    expect(traveled).toBeGreaterThan(800)
+  })
+
+  it('侧旋桌面衰减', () => {
+    const sim = createSimulation([{ id: 0, pos: { x: 100, y: 100 }, vel: { x: 500, y: 0 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 800, f: 500 } }], table)
+    for (let i = 0; i < 120; i++) stepSimulation(sim, 1 / 60)
+    expect(Math.abs(sim.balls[0].spin!.z)).toBeLessThan(800)
+  })
+})
