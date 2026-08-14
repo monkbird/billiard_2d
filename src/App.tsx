@@ -6,12 +6,12 @@ import OnlineMenu from './components/OnlineMenu'
 import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
-import { createSimulation, placeBall, placeCueBall, shoot } from './game/physics/engine'
+import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
 import { createTable } from './game/table'
 import { RULES, isRegisteredRule } from './game/rules'
 import type { RegisteredRule, RuleModule } from './game/rules'
 import { countRemaining } from './game/rules/eightball'
-import { rerackLayout } from './game/rules/straight'
+import { rerackStraight } from './game/rules/straight'
 import type { GameState } from './game/rules/types'
 import type { Rule, ShotOutcome } from './game/rules/types'
 import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
@@ -84,14 +84,7 @@ export default function App() {
     soundRef.current.enabled = settings.sound
   }, [settings.sound])
 
-  // 对局版本号（评审修正 #24 matchId 守卫）：重开/换玩法/联机开局均递增。
-  // needsRerack/spotPending 等旧周期 effect 以触发瞬间捕获的 matchId 为准——
-  // 玩家在旧周期 effect 执行前重开对局时 matchId 已递增，旧 effect 放弃重建，
-  // 避免把新对局的 sim 重建回开球位、并写回旧对局字段
-  const matchIdRef = useRef(0)
-
   const resetGame = useCallback(() => {
-    matchIdRef.current += 1
     simRef.current = createSimulation(RULES[rule].rackBalls(table), table)
     // 新 sim 的 shotActive=true 由引擎空闲自停处理（GameCanvas 首帧即停），无需手动复位
     statsRef.current = emptyMatchStats()
@@ -102,7 +95,6 @@ export default function App() {
   const startGame = (s: Settings) => {
     // 用新设置里的 rule 建局（新选的玩法可能与本 render 的 settings.rule 不同）
     const r = resolveRule(s.rule)
-    matchIdRef.current += 1
     setSettings(s)
     setGameState(RULES[r].createGame(s.mode))
     simRef.current = createSimulation(RULES[r].rackBalls(table), table)
@@ -177,7 +169,6 @@ export default function App() {
     net.start()
     setOnline({ net, role, status: 'connecting', peerLeft: false })
     setSettings((s) => ({ ...s, mode: 'online' }))
-    matchIdRef.current += 1
     setGameState(RULES[rule].createGame('online'))
     simRef.current = createSimulation(RULES[rule].rackBalls(table), table)
     setScreen('game')
@@ -246,41 +237,23 @@ export default function App() {
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip, call })
   }, [])
 
-  // 重摆：按 rule 分发的两条重建路径（评审修正 #24 附 matchId 守卫）。
-  // 八球/九球/十球：整局重建（开球 8 号进袋等）；14.1：placeBall 单球重摆——
+  // 重摆：按 rule 分发的两条重建路径（评审修正 #24 真守卫：快照引用比较）。
+  // 八球/九球/十球：整局重建（开球 8 号进袋等）；14.1：rerackStraight 单球重摆——
   // 14 颗摆回三角（顶点空出），破坏球留原位；双进清台特例破坏球复位 footSpot；
-  // 白球占三角区 → 摆回开球线后。重摆与自由球同帧发生（第 14 颗洗袋犯规）时两者都要兑现：
+  // 白球占三角区 → 摆回开球线后（R11 顺序 + 失败重试空顶点，逻辑抽为纯函数并带回归测试）。
+  // 重摆与自由球同帧发生（第 14 颗洗袋犯规）时两者都要兑现：
   // 本 effect 只重建球阵并清 needsRerack，phase 保持 free-ball 由摆放流程接管（D 区约束经
   // RULES.placeCueConstraint 分发，见下方 cueConstraint prop）
   useEffect(() => {
     if (!gameState.needsRerack) return
-    const matchId = matchIdRef.current
-    // 守卫：旧周期的 rerack 触发瞬间若玩家已重开（matchId 已递增），放弃重建——
+    // 真守卫（评审修正 #24）：旧周期的 rerack 触发瞬间若玩家已重开对局，gameStateRef 已
+    // 指向新对局的 state 对象——对象引用不等（重开/换玩法/联机开局均换新对象）即放弃重建，
     // 否则旧 effect 会把新对局的 sim 重建回开球位、并写回旧对局字段
-    if (matchId !== matchIdRef.current) return
+    const snapshot = gameState
+    if (gameStateRef.current !== snapshot) return
     const sim = simRef.current! // 挂载首帧即初始化，重摆触发时恒非空
     if (gameState.rule === 'straight') {
-      // Ruling R11：先移走三角区内的白球再放置 14 颗——旧顺序下与白球重叠的摆位
-      // placeBall 重叠拒绝，约 5 颗球留在台外；破坏球占某摆位（重叠拒绝）时该球
-      // 重试摆到空顶点位（footSpot，apex 恒空置），保证 15 颗全部在台
-      const cue = sim.balls[0]
-      if (Math.abs(cue.pos.x - table.footSpot.x) < 70 && Math.abs(cue.pos.y - table.footSpot.y) < 50) {
-        placeCueBall(sim, { ...table.headSpot }, 'behind-head-string')
-      }
-      const layout = rerackLayout(table)
-      const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter((id) => id !== gameState.breakBallId)
-      ids.forEach((id, i) => {
-        if (sim.balls[id] && !placeBall(sim, id, layout[i])) {
-          placeBall(sim, id, { ...table.footSpot })
-        }
-      })
-      // 双进清台特例：破坏球已进袋（breakBallId 不在台上）→ 复位 footSpot（被白球占 → headSpot）
-      const bId = gameState.breakBallId
-      if (bId !== null && !sim.balls[bId].inPlay) {
-        if (!placeBall(sim, bId, table.footSpot)) {
-          placeBall(sim, bId, { ...table.headSpot })
-        }
-      }
+      rerackStraight(sim, table, gameState.breakBallId)
     } else {
       // 八球/十球开球重摆：整局重建（对局内 rule 恒为已登记，isRegisteredRule 兼作类型守卫）
       const r = gameState.rule

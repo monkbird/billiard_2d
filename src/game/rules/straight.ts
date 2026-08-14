@@ -14,6 +14,8 @@ import type { BallAppearance, BaseGameState, MatchMode, ShotOutcome } from './ty
 import { BALL_COLOR, hexRgb } from '../render/textures'
 import { TABLE_H, TABLE_W } from '../physics/constants'
 import type { Vec2 } from '../physics/vec'
+import { placeBall, placeCueBall } from '../physics/engine'
+import type { Simulation } from '../physics/engine'
 
 // 14.1 变体状态:pocketed 继承自 BaseGameState,变体追加 scores/target(150)/breakBallId(重摆破坏球)/called(当前声明,UI 管理)
 export interface StraightState extends BaseGameState {
@@ -181,4 +183,31 @@ export function rerackLayout(table: { ballRadius: number; footSpot?: Vec2 }): Ve
     }
   })
   return pts
+}
+
+// 重摆物理（纯函数，Ruling R11 裁决后的实现，由 App needsRerack effect 调用，不触碰 state）：
+// 顺序①：白球在 footSpot 的 ±70×50 包围盒（三角区）内 → 先移开球线后（behind-head-string），
+//   否则与 14 颗摆位重叠的 placeBall 被拒绝，约 5 颗球留在台外（R11 缺陷 1）；
+// 顺序②：14 颗按 rerackLayout 摆回三角（顶点空出）；某摆位被原位破坏球占用（重叠拒绝）
+//   → 该球重试摆到空顶点位（footSpot，apex 恒空置），保证 15 颗全部在台（R11 缺陷 2）；
+// 顺序③：双进清台特例——破坏球已进袋（breakBallId 不在台上）→ 复位 footSpot（被占 → headSpot 兜底）。
+// 破坏球在台时保持原位不动；返回 void，needsRerack/消息由 App 层处理。
+// 回归测试：src/game/rules/straight.test.ts「rerackStraight」5 个场景
+export function rerackStraight(sim: Simulation, table: TableGeom, breakBallId: number | null): void {
+  const cue = sim.balls[0]
+  if (Math.abs(cue.pos.x - table.footSpot.x) < 70 && Math.abs(cue.pos.y - table.footSpot.y) < 50) {
+    placeCueBall(sim, { ...table.headSpot }, 'behind-head-string')
+  }
+  const layout = rerackLayout(table)
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter((id) => id !== breakBallId)
+  ids.forEach((id, i) => {
+    if (sim.balls[id] && !placeBall(sim, id, layout[i])) {
+      placeBall(sim, id, { ...table.footSpot })
+    }
+  })
+  if (breakBallId !== null && !sim.balls[breakBallId].inPlay) {
+    if (!placeBall(sim, breakBallId, table.footSpot)) {
+      placeBall(sim, breakBallId, { ...table.headSpot })
+    }
+  }
 }

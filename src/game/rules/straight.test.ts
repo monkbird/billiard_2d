@@ -2,10 +2,15 @@
 // 打进第 14 颗触发重摆 14 颗(顶点空位、破坏球留原位);一杆双进清台 → 破坏球=最后进袋球(footSpot);
 // 犯规(白球进袋/未碰球/未碰库)罚 1 分给对方 + D 区;开球 2 球碰库(railContactBallIds ≥2 或进球);
 // 未按声明进球=Loss of turn(球留袋、换人、不犯规);重摆与胜负独立(先判重摆,score≥150 才胜)。
+// rerackStraight 重摆物理(R11 裁决)5 场景永久回归测试见下方同名 describe。
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
 import { describe, expect, it } from 'vitest'
-import { applyShot, createGame, legalTargets, rerackLayout } from './straight'
+import { applyShot, createGame, legalTargets, rackBalls, rerackLayout, rerackStraight } from './straight'
 import type { StraightState } from './straight'
+import { createTable } from '../table'
+import { createSimulation } from '../physics/engine'
+import type { Simulation } from '../physics/engine'
+import type { Vec2 } from '../physics/vec'
 
 // play 状态:createGame 后手动进入 play 阶段(声明随 shot 传入;called 由 UI 管理)
 const play = { ...createGame('ai'), phase: 'play' as const }
@@ -103,5 +108,82 @@ describe('straight', () => {
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
     expect(n.scores[0]).toBe(1)
+  })
+})
+
+// ── 重摆物理 rerackStraight(评审回归,永久测试)────────────────────────────────────────
+// 5 场景复刻 R11 复测:正常重摆 / 双进 footSpot 复位 / 双进+白球在 footSpot /
+// 白球在三角区 / 破坏球占槽位。构造 sim(15 颗在台 → 标记进袋)后直接调用纯函数,
+// 断言 15 颗 + 白球全部在台(inPlay)与关键球位置。App needsRerack effect 调用本函数。
+describe('rerackStraight', () => {
+  const table = createTable()
+  const layout = rerackLayout(table)
+  const PLACE_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+  const ALL_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+  // 场景构造:15 颗在台后把指定球标记进袋(inPlay=false),复刻 App needsRerack 触发瞬间的台面;
+  // 默认第 14 颗进袋后的台面(除破坏球外全进袋),双进清台用 pocketed 传全 15
+  function rerackSim(breakId: number | null, opts: { pocketed?: number[]; breakPos?: Vec2; cuePos?: Vec2 } = {}): Simulation {
+    const sim = createSimulation(rackBalls(table), table)
+    const pocketed = opts.pocketed ?? ALL_IDS.filter((id) => id !== breakId)
+    pocketed.forEach((id) => { sim.balls[id].inPlay = false })
+    if (breakId !== null && opts.breakPos) sim.balls[breakId].pos = { ...opts.breakPos }
+    if (opts.cuePos) sim.balls[0].pos = { ...opts.cuePos }
+    return sim
+  }
+
+  const onTable = (sim: Simulation) => sim.balls.filter((b) => b.inPlay).length
+  // 14 颗按 rerackLayout 全部落位(顶点位空出——破坏球原位占用)
+  const expectPlaced = (sim: Simulation) => {
+    PLACE_IDS.forEach((id, i) => {
+      expect(sim.balls[id].inPlay).toBe(true)
+      expect(sim.balls[id].pos).toEqual(layout[i])
+    })
+  }
+
+  it('正常重摆:14 颗摆回三角(顶点空出),破坏球留原位,16 颗在台', () => {
+    const sim = rerackSim(9, { breakPos: { x: 200, y: 300 } })
+    const cuePos = { ...sim.balls[0].pos }
+    rerackStraight(sim, table, 9)
+    expect(onTable(sim)).toBe(16)
+    expectPlaced(sim)
+    expect(sim.balls[9].pos).toEqual({ x: 200, y: 300 }) // 破坏球原位不动
+    expect(sim.balls[0].pos).toEqual(cuePos) // 白球未波及(不在三角区)
+  })
+
+  it('双进清台:破坏球(最后进袋)复位 footSpot,16 颗在台', () => {
+    const sim = rerackSim(15, { pocketed: ALL_IDS })
+    rerackStraight(sim, table, 15)
+    expect(onTable(sim)).toBe(16)
+    expect(sim.balls[15].inPlay).toBe(true)
+    expect(sim.balls[15].pos).toEqual(table.footSpot)
+  })
+
+  it('双进清台且白球在 footSpot:先移白球到开球线后,破坏球再落 footSpot', () => {
+    const sim = rerackSim(15, { pocketed: ALL_IDS, cuePos: { ...table.footSpot } })
+    rerackStraight(sim, table, 15)
+    expect(onTable(sim)).toBe(16)
+    expect(sim.balls[0].pos).toEqual(table.headSpot) // 白球先移走(顺序①)
+    expect(sim.balls[15].pos).toEqual(table.footSpot) // 顺序保证:白球不走则 15 号落不上 footSpot
+  })
+
+  it('白球在三角区(±70×50):先移白球再摆 14 颗,全部 16 颗在台(R11 缺陷 1)', () => {
+    const sim = rerackSim(9, { breakPos: { x: 200, y: 300 }, cuePos: { x: 650, y: 225 } })
+    rerackStraight(sim, table, 9)
+    expect(onTable(sim)).toBe(16)
+    expectPlaced(sim) // 旧顺序下与白球重叠的摆位 placeBall 拒绝,约 5 颗留台外
+    expect(sim.balls[0].pos).toEqual(table.headSpot)
+    expect(sim.balls[9].pos).toEqual({ x: 200, y: 300 })
+  })
+
+  it('破坏球占某摆位:该摆位球重试到空顶点(footSpot),15 颗 + 白球全在台(R11 缺陷 2)', () => {
+    const slot = layout[0]
+    const sim = rerackSim(9, { breakPos: slot })
+    rerackStraight(sim, table, 9)
+    expect(onTable(sim)).toBe(16)
+    expect(sim.balls[9].pos).toEqual(slot) // 破坏球原位不动
+    expect(sim.balls[1].pos).toEqual(table.footSpot) // 1 号(占位冲突)重试到空顶点
+    expect(sim.balls[2].pos).toEqual(layout[1]) // 其余摆位正常
+    expect(sim.balls[15].pos).toEqual(layout[13])
   })
 })
