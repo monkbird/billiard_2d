@@ -214,15 +214,15 @@ function substep(sim: Simulation, h: number): void {
       b.vel = vScale(b.vel, k)
       continue
     }
-    // 前后旋：滑动收敛到滚动
+    // 前后旋：滑动收敛到滚动。摩擦作用于接触点滑速 vc = v − f（f 为 R·ω 线速度当量，滚动条件 f=v）：
+    // 线速度与前后旋分别以 SLIDE_DECEL 与 2.5×SLIDE_DECEL 收敛，|vc| 总衰减率 3.5×SLIDE_DECEL。
+    // 线速度允许越过 0 反向（拉杆：白球后旋被摩擦反向拖回），方向反转时自旋相对新方向取反
     const vc = speed - sp.f
     if (Math.abs(vc) > 1) {
       const s = Math.sign(vc)
-      const dv = Math.min(SLIDE_DECEL * h, speed) // 不越过 0
+      const dv = Math.min(SLIDE_DECEL * h, Math.abs(vc) / 3.5)
       const nv = speed - dv * s
       if (Math.abs(nv) < 1e-6) { b.vel = { x: 0, y: 0 }; b.spin = undefined; continue }
-      // 角速度变化：平移与旋转的能量分配 d(Rω)/dt = 5/2·dv/dt（v 减小则 f 增大，趋近滚动；
-      // 摩擦在接触点做负功，转转动能的增量为平移动能变化量的 5/2 倍）。
       // 一步内 f 将越过滚动线（|vc| ≤ 2.5·dv）时直接吸附到滚动（f=nv，vc=0）：
       // 否则离散步长会让 vc 在滚动线两侧来回振荡（极限环），永不进入滚动段
       if (Math.abs(vc) <= 2.5 * dv) {
@@ -231,6 +231,8 @@ function substep(sim: Simulation, h: number): void {
         sp.f += (dv * s) * 2.5
       }
       b.vel = vScale(dir, nv)
+      // 线速度越过 0 反向：自旋相对新运动方向取反（世界系角速度不变）
+      if (nv < 0) sp.f = -sp.f
     } else {
       // 滚动：指数衰减，f 跟随 v
       const k = Math.exp(-FRICTION_K * h)

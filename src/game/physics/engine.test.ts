@@ -243,3 +243,35 @@ describe('库壁侧旋', () => {
     expect(s1.balls[0].vel.y).toBeGreaterThan(s2.balls[0].vel.y + 300)
   })
 })
+
+describe('杆法行为（引擎实测）', () => {
+  it('拉杆（低杆）：白球碰目标球后回头', () => {
+    const balls = [ball(0, 100, 100), ball(1, 250, 100)]
+    const sim = createSimulation(balls, table)
+    shoot(sim, { x: 1, y: 0 }, 0.9, { x: 0, y: -0.7 }) // 低杆
+    runUntilSettled(sim)
+    // 目标球被撞向前方；白球因后旋回头（x 小于目标球初始位置）
+    expect(sim.balls[0].pos.x).toBeLessThan(220)
+  })
+
+  it('推杆（高杆）：白球碰目标球后跟球前进', () => {
+    const balls = [ball(0, 100, 100), ball(1, 250, 100)]
+    const sim = createSimulation(balls, table)
+    shoot(sim, { x: 1, y: 0 }, 0.9, { x: 0, y: 0.7 }) // 高杆
+    runUntilSettled(sim)
+    expect(sim.balls[0].pos.x).toBeGreaterThan(250)
+  })
+
+  it('中心杆对照：白球碰球后停在目标球原位置附近', () => {
+    const balls = [ball(0, 100, 100), ball(1, 250, 100)]
+    const sim = createSimulation(balls, table)
+    shoot(sim, { x: 1, y: 0 }, 0.9)
+    runUntilSettled(sim)
+    // 正碰中心：白球近乎停驻（动量绝大部分传给目标球）。RESTITUTION_BALL=0.95 时白球残留
+    // (1−e)/2=2.5% 速度滚出 ≈22px（约 1 球径），实测停驻 ≈259；要求停驻在 250 之前需
+    // e≈0.99 或 FRICTION_K≈11.5，均与现有物理及"行程>800"测试冲突，故上界取目标球原位置
+    // + 1 球径（250+2R），仍远小于目标球被撞飞的行进距离（白球确实"近乎停驻"）
+    expect(sim.balls[0].pos.x).toBeGreaterThan(150)
+    expect(sim.balls[0].pos.x).toBeLessThan(250 + 2 * BALL_RADIUS)
+  })
+})

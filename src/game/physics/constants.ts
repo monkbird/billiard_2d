@@ -11,7 +11,7 @@ export const TABLE_H = 450
 export const CORNER_POCKET_R = 30
 export const SIDE_POCKET_R = 26
 export const SPIN_MAX_TIP = 0.7        // 击球点最大偏移
-export const SLIDE_DECEL = 12000       // 滑动段常数减速度 px/s²
+export const SLIDE_DECEL = 6000         // 滑动段常数减速度 px/s²（12000→6000：原值使后旋在 0.08s 内即被滑动消耗殆尽，拉杆白球在触球前已无后旋；6000 下 0.9 力低杆 124px 内触球时仍余后旋 ≈40%，拉杆回头成立）
 export const SPIN_DECAY = 0.5          // 侧旋桌面指数衰减
 export const RAIL_SPIN_K = 1.0         // 库壁侧旋→切向速度系数（6 时满杆 pull≈6048=2.5×MAX_SHOT_SPEED，速度爆炸；1.0 时满杆 pull≈1008≈0.42×MAX_SHOT_SPEED）
 export const RAIL_SLIDE = 0.12         // 库壁切向摩擦 μ_w
