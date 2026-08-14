@@ -377,13 +377,15 @@ function triangle(apexX: number, apexY: number, count: number): Vec2[] {
 ```
 - **nineball 菱形**:5 排 [1,2,2,2,2]?菱形 1-9:行数 [1,2,3,2,1],1 号顶点朝开球端(x 递减方向,同八球),9 号中心:第 3 排中点。行 i 的 x = footSpot.x - i*dy(同八球方向),9 号在行 2 中间位。
 - **tenball 三角**:10 球 4 排 [1,2,3,4],10 号中心 = 第 3 排中间?10 号放第 3 排中间位(即 (row2, idx1)),1 号顶点。
-- **snooker**(点位几何已按评审修正,红堆在粉球与黑球之间向顶库展开):
+- **snooker**(点位几何按真实比例,红堆在粉球与黑球之间向顶库展开——Ruling R7):
 ```ts
 const SN_POTS = { yellow: { x: 225, y: 390 }, green: { x: 225, y: 60 }, brown: { x: 225, y: 225 },
-                  blue: { x: 450, y: 225 }, pink: { x: 675, y: 225 }, black: { x: 780, y: 225 } }
-// 布局(开球端→顶库,x 递增):棕(225) → 蓝(450) → 粉(675) → 红三角顶点(645,紧贴粉球开球端侧,
-// 尖朝粉球/开球端) → 5 排向顶库(x 增大)展开(645, 667.7, 690.4, 713.1, 735.8) → 黑(780)
-// spacing=26.2,dy=spacing*sin60≈22.69;顶点与粉球距离 30px、最后排与黑球距离 44px,均 > 球径×2
+                  blue: { x: 450, y: 225 }, pink: { x: 675, y: 225 }, black: { x: 818, y: 225 } }
+// 布局(开球端→顶库,x 递增):棕(225) → 蓝(450) → 粉(675) → 红三角顶点(701,尖朝开球端、
+// 紧贴粉球,顶点-粉球球心距 = 26.2 = 2R) → 5 排向顶库(x 增大)展开
+// (701, 723.7, 746.4, 769.1, 791.8) → 黑(818,紧贴堆尾球心距 26.2;距库边 887-818 = 69px)
+// 白球初始位置:开球端 D 区 (190, 225)(距棕球 35px、距 D 圆心(225,225) 35px < 3.2R≈41.6,无重叠)
+// spacing=26.2,dy=spacing*sin60≈22.69;粉-顶/尾-黑间距均 = 2R,堆内 22.7,全部无重叠
 // 彩球 id:16 黄、17 绿、18 棕、19 蓝、20 粉、21 黑
 ```
 - **straight/onepocket**:三角同八球,白球在 `headString` 后(headSpot 位置)。
@@ -1585,7 +1587,7 @@ it('free ball 首碰真红球同样合法(不强制碰指定彩球)', () => {
 })
 it('spotTargetPos:自身点位空 → 返回自身点位', () => {
   const p = spotTargetPos(BLACK, {})
-  expect(p).toEqual({ x: 780, y: 225 })
+  expect(p).toEqual({ x: 818, y: 225 })
 })
 it('spotTargetPos:自身点位被白球(id 0)占用 → 找最高分空点位', () => {
   const p = spotTargetPos(BLACK, { 0: true })
@@ -1597,7 +1599,7 @@ it('spotTargetPos:自身点位被彩球占 → 最高分空点位', () => {
 })
 it('spotTargetPos:全占 → 沿置球点向顶库纵向找空位,不超库边(评审修正 #11)', () => {
   const p = spotTargetPos(BLACK, { 16: true, 17: true, 18: true, 19: true, 20: true, 21: true, 0: true })
-  expect(p.x).toBeGreaterThan(780) // 顶库方向
+  expect(p.x).toBeGreaterThan(818) // 顶库方向
   expect(p.x).toBeLessThan(900 - 13) // 台面内,不穿模
 })
 it('黑球后比分领先直接获胜', () => {
@@ -1635,7 +1637,7 @@ export const VALUE: Record<number, number> = { 16: 2, 17: 3, 18: 4, 19: 5, 20: 6
 const COLOR_SEQ = [YELLOW, GREEN, BROWN, BLUE, PINK, BLACK]
 export const SPOT_POS: Record<number, Vec2> = {
   16: { x: 225, y: 390 }, 17: { x: 225, y: 60 }, 18: { x: 225, y: 225 },
-  19: { x: 450, y: 225 }, 20: { x: 675, y: 225 }, 21: { x: 720, y: 225 }
+  19: { x: 450, y: 225 }, 20: { x: 675, y: 225 }, 21: { x: 818, y: 225 } // 与 Task 4 SN_POTS 一致(Ruling R7)
 }
 interface SnookerState extends BaseGameState {
   rule: 'snooker'
