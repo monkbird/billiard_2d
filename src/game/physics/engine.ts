@@ -324,3 +324,24 @@ export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'b
   cue.inPlay = true
   return true
 }
+
+// 单球复位（14.1 重摆 / 斯诺克彩球置点的基础原语）。
+// 与 placeCueBall 的差异：任意球 id（balls[id]，id 与下标一致是引擎约定）；
+// 约束仅"台面内 + 不与其他 inPlay 球重叠"——无 D 区/开球线/袋口约束（调用方自行保证，
+// 复位目标位由规则层给出）。重叠检测与 placeCueBall 同容差：vDist < 2R 拒绝，恰好相贴（==2R）放行。
+// 失败（越界或重叠）不改动球状态；成功置 inPlay=true、vel={0,0}、pos 深拷贝
+export function placeBall(sim: Simulation, id: number, pos: Vec2): boolean {
+  const { table, balls } = sim
+  const R = table.ballRadius
+  if (pos.x < table.bounds.x + R || pos.x > table.bounds.x + table.bounds.w - R) return false
+  if (pos.y < table.bounds.y + R || pos.y > table.bounds.y + table.bounds.h - R) return false
+  for (const b of balls) {
+    if (!b.inPlay || b.id === id) continue
+    if (vDist(b.pos, pos) < b.radius + R) return false
+  }
+  const target = balls[id]
+  target.pos = { ...pos }
+  target.vel = { x: 0, y: 0 }
+  target.inPlay = true
+  return true
+}

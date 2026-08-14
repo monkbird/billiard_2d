@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createSimulation, isSettled, placeCueBall, shoot, stepSimulation } from './engine'
-import { createTable } from '../table'
+import { createSimulation, isSettled, placeBall, placeCueBall, shoot, stepSimulation } from './engine'
+import { createTable, rackBalls } from '../table'
 import { BALL_RADIUS, MAX_SHOT_SPEED, TABLE_H, TABLE_W } from './constants'
 import { vDist } from './vec'
 import type { Ball } from '../types'
@@ -342,5 +342,39 @@ describe('杆法行为（引擎实测）', () => {
     // + 1 球径（250+2R），仍远小于目标球被撞飞的行进距离（白球确实"近乎停驻"）
     expect(sim.balls[0].pos.x).toBeGreaterThan(150)
     expect(sim.balls[0].pos.x).toBeLessThan(250 + 2 * BALL_RADIUS)
+  })
+})
+
+describe('placeBall 单球复位', () => {
+  it('placeBall:复位球位置并置 inPlay/零速度', () => {
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    sim.balls[1].inPlay = false
+    const ok = placeBall(sim, 1, { x: 100, y: 100 })
+    expect(ok).toBe(true)
+    expect(sim.balls[1].inPlay).toBe(true)
+    expect(sim.balls[1].pos).toEqual({ x: 100, y: 100 })
+    expect(sim.balls[1].vel.x).toBe(0)
+  })
+  it('placeBall:与其他球重叠时拒绝并返回 false', () => {
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    sim.balls[2].inPlay = false // 复位场景：2 号已进袋，尝试摆回 1 号球原位（重叠）
+    const target = sim.balls[1].pos // 1 号球原位
+    const ok = placeBall(sim, 2, { x: target.x, y: target.y })
+    expect(ok).toBe(false)
+    expect(sim.balls[2].inPlay).toBe(false)
+  })
+  it('placeBall:台面外拒绝', () => {
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    expect(placeBall(sim, 1, { x: -999, y: 0 })).toBe(false)
+  })
+  it('相贴球:白球与目标球恰好相贴出杆,firstContactId 正确记录(评审修正 #14 测试锁定)', () => {
+    // 现有引擎为"推进+穿透检测"(engine.ts:108-138),相贴球出杆必然穿透 0.5 帧触发 impulse,
+    // firstContactId 在 impulse 时记录——此用例锁定该行为,防止未来重构破坏
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    const b1 = sim.balls[1].pos
+    sim.balls[0].pos = { x: b1.x - 2 * table.ballRadius, y: b1.y } // 正左方相贴
+    shoot(sim, { x: 1, y: 0 }, 0.3)
+    for (let i = 0; i < 600 && sim.shotActive; i++) stepSimulation(sim, 1 / 240)
+    expect(sim.firstContactId).toBe(1)
   })
 })
