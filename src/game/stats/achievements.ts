@@ -10,6 +10,43 @@ export interface AchievementDef {
   cat: '生涯' | '技巧' | '高分·AI'
 }
 
+// 数值递增成就归档：同一主题的阶梯成就折叠为一组（组内顺序即 ACHIEVEMENTS 定义顺序，按数值递增）。
+// 无映射的成就独立展示
+export const ACHIEVEMENT_GROUPS: Record<string, string> = {
+  // 单局得分
+  'grand': '单局得分', 'grand-2000': '单局得分', 'grand-3000': '单局得分',
+  // 单杆得分
+  'brace': '单杆得分', 'ton-300': '单杆得分', 'ton-400': '单杆得分',
+  // 单杆进球
+  'double-pot': '单杆进球', 'triple-pot': '单杆进球', 'quad-pot': '单杆进球',
+  // 连击
+  'triple': '连击', 'streak-5': '连击', 'streak-7': '连击',
+  // 开球
+  'break-pot': '开球', 'break-duo': '开球', 'break-hattrick': '开球', 'break-eight': '开球',
+  // 累计胜场
+  'first-win': '累计胜场', 'veteran': '累计胜场', 'marshal': '累计胜场',
+  // 击败 AI
+  'ai-slayer': '击败 AI', 'ai-slayer-20': '击败 AI',
+  // 翻盘逆转
+  'comeback': '翻盘逆转', 'epic-comeback': '翻盘逆转', 'abyss': '翻盘逆转',
+  // 领先碾压
+  'iron-wall': '领先碾压', 'crush': '领先碾压',
+  // 8 号绝杀
+  'bank-eight': '8 号绝杀', 'side-eight': '8 号绝杀', 'corner-eight': '8 号绝杀', 'double-bank': '8 号绝杀',
+  // 杆数挑战
+  'lightning': '杆数挑战', 'rocket': '杆数挑战', 'tug-war': '杆数挑战',
+  // 双人
+  'pvp-king': '双人', 'pvp-duel': '双人', 'pvp-ace': '双人',
+  // 联机
+  'online-novice': '联机', 'online-ace': '联机',
+  // 累计对局
+  'first-game': '累计对局', 'marathoner': '累计对局'
+}
+
+export function achievementGroup(id: string): string | undefined {
+  return ACHIEVEMENT_GROUPS[id]
+}
+
 export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'first-game', name: '首战', desc: '完成第一局对局', icon: '🎱', cat: '生涯' },
   { id: 'first-win', name: '首胜', desc: '赢得第一局对局', icon: '🏅', cat: '生涯' },
@@ -17,7 +54,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'marathoner', name: '百战老兵', desc: '累计完成 50 局对局', icon: '🗿', cat: '生涯' },
   { id: 'pvp-king', name: '双人霸主', desc: '双人模式下赢得一局', icon: '🎭', cat: '生涯' },
   { id: 'streak-3', name: '连胜传说', desc: '跨局连胜达到 3 局', icon: '🔗', cat: '生涯' },
-  { id: 'ai-slayer-20', name: 'AI 屠夫', desc: '累计击败 AI 20 次', icon: '💀', cat: '生涯' },
+  { id: 'ai-slayer-20', name: 'AI 屠夫', desc: '累计击败 AI 20 次', icon: '💀', cat: '高分·AI' },
   { id: 'marshal', name: '常胜元帅', desc: '累计获胜 25 局', icon: '🎖️', cat: '生涯' },
   { id: 'online-novice', name: '网络新秀', desc: '完成一局联机对局', icon: '🛰️', cat: '生涯' },
   { id: 'online-ace', name: '网战胜手', desc: '联机模式本机获胜 3 局', icon: '🌐', cat: '生涯' },

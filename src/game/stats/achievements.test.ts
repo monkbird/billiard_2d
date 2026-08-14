@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evaluateAchievements, ACHIEVEMENTS } from './achievements'
+import { evaluateAchievements, ACHIEVEMENTS, achievementGroup } from './achievements'
 import type { MatchRecord } from './match'
 import type { Totals } from './storage'
 
@@ -44,6 +44,36 @@ describe('成就定义', () => {
     expect(ACHIEVEMENTS.length).toBe(51)
     expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(51)
   })
+
+  it('所有数值阶梯成就已归档到组', () => {
+    const tiered = [
+      'grand', 'grand-2000', 'grand-3000', 'brace', 'ton-300', 'ton-400',
+      'double-pot', 'triple-pot', 'quad-pot', 'triple', 'streak-5', 'streak-7',
+      'break-pot', 'break-duo', 'break-hattrick', 'break-eight',
+      'first-win', 'veteran', 'marshal', 'ai-slayer', 'ai-slayer-20',
+      'comeback', 'epic-comeback', 'abyss', 'iron-wall', 'crush',
+      'bank-eight', 'side-eight', 'corner-eight', 'double-bank',
+      'lightning', 'rocket', 'tug-war', 'pvp-king', 'pvp-duel', 'pvp-ace',
+      'online-novice', 'online-ace', 'first-game', 'marathoner'
+    ]
+    for (const id of tiered) {
+      expect(achievementGroup(id), id).toBeTruthy()
+    }
+  })
+
+  it('同一组内的成就属于同一分类（不跨 cat）', () => {
+    const groups = new Map<string, Set<string>>()
+    for (const a of ACHIEVEMENTS) {
+      const g = achievementGroup(a.id)
+      if (!g) continue
+      if (!groups.has(g)) groups.set(g, new Set())
+      groups.get(g)!.add(a.cat)
+    }
+    for (const [g, cats] of groups) {
+      expect(cats.size, g).toBe(1)
+    }
+  })
+
 })
 
 describe('evaluateAchievements 生涯类', () => {

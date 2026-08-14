@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ACHIEVEMENTS } from '../game/stats/achievements'
+import { ACHIEVEMENTS, achievementGroup } from '../game/stats/achievements'
+import type { AchievementDef } from '../game/stats/achievements'
 import type { MatchRecord } from '../game/stats/match'
 import { loadStats } from '../game/stats/storage'
 
@@ -15,7 +16,32 @@ function recordLine(r: MatchRecord): string {
 
 export default function StatsPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<'achievements' | 'records'>('achievements')
+  // 折叠组展开状态：数值递增成就归档为组，点击组头展开/收起
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set())
   const stats = loadStats() // 每次打开重新读取，保证最新
+
+  const toggleGroup = (g: string) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(g)) next.delete(g)
+      else next.add(g)
+      return next
+    })
+  }
+
+  const achItem = (a: AchievementDef) => {
+    const at = stats.achievements[a.id]
+    return (
+      <li key={a.id} className={`ach-item ${at ? 'unlocked' : 'locked'}`}>
+        <span className="ach-icon">{at ? a.icon : '🔒'}</span>
+        <div className="ach-info">
+          <span className="ach-name">{a.name}</span>
+          <span className="ach-desc">{a.desc}</span>
+        </div>
+        <span className="ach-time">{at ?? ''}</span>
+      </li>
+    )
+  }
 
   return (
     <div className="stats-overlay" onClick={onClose}>
@@ -33,26 +59,37 @@ export default function StatsPanel({ onClose }: { onClose: () => void }) {
 
         {tab === 'achievements' ? (
           <div className="stats-body">
-            {CATS.map((cat) => (
-              <div key={cat} className="ach-cat">
-                <h3>{cat}</h3>
-                <ul className="ach-list">
-                  {ACHIEVEMENTS.filter((a) => a.cat === cat).map((a) => {
-                    const at = stats.achievements[a.id]
-                    return (
-                      <li key={a.id} className={`ach-item ${at ? 'unlocked' : 'locked'}`}>
-                        <span className="ach-icon">{at ? a.icon : '🔒'}</span>
-                        <div className="ach-info">
-                          <span className="ach-name">{a.name}</span>
-                          <span className="ach-desc">{a.desc}</span>
+            {CATS.map((cat) => {
+              const items = ACHIEVEMENTS.filter((a) => a.cat === cat)
+              const renderedGroups = new Set<string>()
+              return (
+                <div key={cat} className="ach-cat">
+                  <h3>{cat}</h3>
+                  {items.map((a) => {
+                    const g = achievementGroup(a.id)
+                    // 组块：整组聚合到第一个成员的位置，后续成员跳过
+                    if (g && !renderedGroups.has(g)) {
+                      renderedGroups.add(g)
+                      const members = items.filter((x) => achievementGroup(x.id) === g)
+                      const unlocked = members.filter((m) => stats.achievements[m.id]).length
+                      const open = openGroups.has(g)
+                      return (
+                        <div key={g} className="ach-group">
+                          <button className="ach-group-head" onClick={() => toggleGroup(g)}>
+                            <span className="ach-group-name">{g}</span>
+                            <span className="ach-group-count">{unlocked}/{members.length}</span>
+                            <span className="ach-group-arrow">{open ? '▾' : '▸'}</span>
+                          </button>
+                          {open && <ul className="ach-list">{members.map((m) => achItem(m))}</ul>}
                         </div>
-                        <span className="ach-time">{at ?? ''}</span>
-                      </li>
-                    )
+                      )
+                    }
+                    if (!g) return <ul key={a.id} className="ach-list">{achItem(a)}</ul>
+                    return null
                   })}
-                </ul>
-              </div>
-            ))}
+                </div>
+              )
+            })}
           </div>
         ) : (
           <div className="stats-body">
