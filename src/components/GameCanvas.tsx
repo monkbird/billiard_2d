@@ -5,7 +5,7 @@ import { createTable } from '../game/table'
 import type { TableGeom } from '../game/table'
 import type { Ball } from '../game/types'
 import { RULES } from '../game/rules'
-import type { Rule, ShotOutcome } from '../game/rules/types'
+import type { GameState, Rule, ShotOutcome } from '../game/rules/types'
 import { predictShot } from '../game/prediction/trajectory'
 import type { PredictionResult } from '../game/prediction/trajectory'
 import { MAX_SHOT_SPEED } from '../game/physics/constants'
@@ -391,19 +391,26 @@ const STRIKE_MS = 130
 interface GameCanvasProps {
   sim: Simulation
   rule: Rule                         // 当前玩法：球面纹理按规则键控（RULES[rule].ballStyle 分发外观）
+  gameState: GameState               // 对局状态：袋口交互按 phase/called/legalTargets 门控（十球声明；Task 13/18 复用）
   controlMode: 'drag' | 'point'      // 操作方式
   enabled: boolean                   // 是否允许输入（回合等待中才 true）
   cueInHand: boolean                 // 自由球/开球摆放模式（白球掉袋或 phase==='break' 时 true）
   cueConstraint: 'free' | 'behind-head-string'
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
-  onFire?: (dir: Vec2, power: number, tip: { x: number; y: number }) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）
+  onCallShot?: (call: { ballId: number; pocket: number } | null) => void  // 袋口点击声明（十球 play 阶段）
+  onFire?: (dir: Vec2, power: number, tip: { x: number; y: number }, call?: { ballId: number; pocket: number } | null) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）；call 为击球瞬间的 UI 声明
   sound: SoundFX                     // 帧内新事件时触发音效
 }
 
 interface AimState { dir: Vec2; power: number; dragging: boolean; tip: { x: number; y: number } }
 
-export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onFire, sound }: GameCanvasProps) {
+// 叫袋交互常量：袋口 hover 判定阈值 = 袋半径 + 20（brief 规定）
+const CALL_HOVER_PAD = 20
+
+interface AimState { dir: Vec2; power: number; dragging: boolean; tip: { x: number; y: number } }
+
+export default function GameCanvas({ sim, rule, gameState, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onCallShot, onFire, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
@@ -418,6 +425,17 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
   const cueConstraintRef = useRef(cueConstraint)
   // rule 经 ref 供 draw loop 读取：玩法切换（纹理已预热）下一帧即生效，不重建监听器/画布
   const ruleRef = useRef(rule)
+  // gameState 经 ref 供事件处理器/loop 读取（主 effect 只挂载一次，不能闭包捕获每帧变化的 prop）
+  const gameStateRef = useRef(gameState)
+  // 叫袋交互（十球 play 阶段）：
+  // - hoverPocketRef：鼠标靠近袋口（距离 < 袋半径+20）的袋口下标，loop 画高亮（仅 ref，无需重渲染）
+  // - localCallRef：本端声明的 call。事件处理器乐观写入（onCallShot 同步 onFire 携带，消除 React 时序），
+  //   prop 同步 effect 里以 gameState.called 为准回写（结算后 App 清空声明时本地引用同步清空，
+  //   避免陈旧声明被下一次 fire 携带——续杆需重新声明）
+  const hoverPocketRef = useRef<number | null>(null)
+  const localCallRef = useRef<{ ballId: number; pocket: number } | null>(null)
+  // 袋口点击后消费本次 mouseup：drag 模式下 onUp 会无条件 fire()，声明点击不能误击球
+  const pocketClickPendingRef = useRef(false)
   // 摆放失败提示（自由球摆进非法位置时短暂显示）。
   // 文本经 noticeRef 供 loop 读取，state 仅用于触发重渲染（主 effect 依赖不含它，不重建监听器）
   const [, setNotice] = useState<string | null>(null)
@@ -433,6 +451,13 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
     cueInHandRef.current = cueInHand
     cueConstraintRef.current = cueConstraint
     ruleRef.current = rule
+    gameStateRef.current = gameState
+    // 声明同步：App 结算/重开后清空 called 时，本地声明引用同步清空（续杆需重新声明）
+    if (gameState.rule === 'tenball' || gameState.rule === 'straight') {
+      localCallRef.current = gameState.called
+    } else {
+      localCallRef.current = null
+    }
   })
 
   const showNotice = (text: string) => {
@@ -452,6 +477,30 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
     const scaleX = (sim.table.bounds.w + MARGIN * 2) / rect.width
     const scaleY = (sim.table.bounds.h + MARGIN * 2) / rect.height
     return { x: (e.clientX - rect.left) * scaleX - MARGIN, y: (e.clientY - rect.top) * scaleY - MARGIN }
+  }
+
+  // 鼠标下的袋口（叫袋交互）：仅十球 play 阶段返回命中下标，其余返回 null
+  const pocketIndexAt = (p: { x: number; y: number }): number | null => {
+    const g = gameStateRef.current
+    if (g.rule !== 'tenball' || g.phase !== 'play') return null
+    for (let i = 0; i < sim.table.pockets.length; i++) {
+      const pk = sim.table.pockets[i]
+      if (vDist(p, pk.pos) < pk.radius + CALL_HOVER_PAD) return i
+    }
+    return null
+  }
+
+  // 袋口点击声明/改选/取消：声明球恒为顺序制合法目标（最小在台球）——禁声明非合法球，
+  // 否则蒙进 10 号可"提前消球"且不判胜（10 号出台后合法目标为空，对局死锁）。点击同袋取消，点其他袋改。
+  // 目前仅 tenball 触发（straight 登记后 Task 13 扩展同一交互）
+  const declarePocket = (pocketIndex: number) => {
+    const g = gameStateRef.current
+    if (g.rule !== 'tenball') return
+    const target = RULES.tenball.legalTargets(g)[0] ?? null
+    if (target === null) return // 无合法目标（防御分支：对局应已结束）
+    const next = localCallRef.current?.pocket === pocketIndex ? null : { ballId: target, pocket: pocketIndex }
+    localCallRef.current = next
+    onCallShot?.(next)
   }
 
   // 统一预瞄线刷新：按当前 dir/power/tip 计算预测。tip 经 tipToSpin 转成击球瞬间初始 spin
@@ -499,7 +548,8 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
     // 中心击点传 undefined：{x:0,y:0} 会置 spin={0,0}（truthy），引擎走滑动段摩擦（常数减速度）
     // 而非无 spin 的纯滚动指数衰减，中心击球行程会显著缩短
     shoot(sim, aim.dir, aim.power, aim.tip.x !== 0 || aim.tip.y !== 0 ? aim.tip : undefined)
-    onFire?.(aim.dir, aim.power, aim.tip)
+    // 击球瞬间携带本杆声明（十球/14.1）：App 写入 currentShotCallRef 供结算消费，与 React 时序解耦
+    onFire?.(aim.dir, aim.power, aim.tip, localCallRef.current ?? undefined)
     aimRef.current = null
     predRef.current = null
     // 注意：shotFiredRef 不在 fire 里设置——在 loop 里检测 shotActive 为真且非静止即标记待结算。
@@ -538,6 +588,14 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
       if (e.button !== 0) return
       if (sim.shotActive) return
       const p = toGame(e)
+      // 袋口声明优先于瞄准/摆放：未声明时 enabled 为 false（输入守卫），袋口点击必须在守卫前放行；
+      // 声明后拖拽瞄准中改选/取消袋口同样走此分支（mouseup 由 pocketClickPendingRef 消费，不误击球）
+      const pocketIdx = pocketIndexAt(p)
+      if (pocketIdx !== null) {
+        declarePocket(pocketIdx)
+        pocketClickPendingRef.current = true
+        return
+      }
       const cue = sim.balls[0]
       if (cueInHandRef.current) {
         // 摆放分支同样受 enabled 门控：AI 回合思考窗口内玩家不得抓球/摆球
@@ -578,6 +636,8 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
     const onMove = (e: MouseEvent) => {
       if (sim.shotActive) return
       const p = toGame(e)
+      // 叫袋 hover 追踪（十球 play 阶段；其余返回 null 即清空高亮）
+      hoverPocketRef.current = pocketIndexAt(p)
       if (placingRef.current) {
         sim.balls[0].pos = p
         return
@@ -592,6 +652,11 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
     const onUp = (e: MouseEvent) => {
       // 仅左键结束瞄准/摆放（mouseup 的 button 是本次按下的键）
       if (e.button !== 0) return
+      // 本次按下是袋口声明：mouseup 不再触发 fire（声明后拖拽瞄准中改袋不能误出杆）
+      if (pocketClickPendingRef.current) {
+        pocketClickPendingRef.current = false
+        return
+      }
       if (placingRef.current) {
         placingRef.current = false
         const ok = placeCueBall(sim, sim.balls[0].pos, cueConstraintRef.current)
@@ -696,6 +761,34 @@ export default function GameCanvas({ sim, rule, controlMode, enabled, cueInHand,
       }
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
+      // 叫袋标记（十球 play 阶段）：已声明袋口画琥珀圈；鼠标靠近袋口（< 袋半径+20）画绿色高亮圈
+      const gs = gameStateRef.current
+      if (gs.rule === 'tenball' && gs.phase === 'play') {
+        const call = localCallRef.current
+        if (call) {
+          const pk = sim.table.pockets[call.pocket]
+          if (pk) {
+            ctx.strokeStyle = 'rgba(236, 212, 155, 0.95)' // 黄铜色（与预瞄进袋高亮同色系）
+            ctx.lineWidth = 4
+            ctx.beginPath()
+            ctx.arc(MARGIN + pk.pos.x, MARGIN + pk.pos.y, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+          }
+        }
+        const hp = hoverPocketRef.current
+        if (hp !== null) {
+          const pk = sim.table.pockets[hp]
+          if (pk) {
+            ctx.strokeStyle = 'rgba(130, 225, 170, 0.9)'
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(MARGIN + pk.pos.x, MARGIN + pk.pos.y, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+          }
+        }
+      }
       for (const b of sim.balls) {
         if (b.inPlay) drawBall(ctx, b, sim.table, ruleRef.current, dprRef.current)
       }

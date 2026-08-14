@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest'
+import { formatScore } from './HUD'
+import type { GameState } from '../game/rules/types'
+
+const base = {
+  mode: 'ai' as const,
+  phase: 'break' as const,
+  currentPlayer: 0 as const,
+  pocketed: [],
+  winner: null,
+  message: '',
+  needsRerack: false
+}
+
+describe('formatScore(比分按 rule 分发,八球 scores 契约保护)', () => {
+  it('八球显示现有大额积分样式(街机积分,如 1200 含连杆/反弹奖励)', () => {
+    const g: GameState = { ...base, rule: 'eightball', groups: [null, null], scores: [1200, 950], streak: 0 }
+    expect(formatScore(g)).toBe('1200 : 950')
+  })
+
+  it('九球/十球显示局内积分(正规分,如 7:0)', () => {
+    const nine: GameState = { ...base, rule: 'nineball', scores: [7, 0], onBreak: false }
+    expect(formatScore(nine)).toBe('7 : 0')
+    const ten: GameState = { ...base, rule: 'tenball', scores: [3, 2], called: null }
+    expect(formatScore(ten)).toBe('3 : 2')
+  })
+})

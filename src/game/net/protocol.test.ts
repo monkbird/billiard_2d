@@ -40,6 +40,14 @@ describe('协议编解码', () => {
     expect(decodeServer(encode(server))).toEqual(server)
   })
 
+  it('shot 消息携带可选 call(叫袋声明,十球/14.1)', () => {
+    const m: PeerMsg = { type: 'shot', dir: { x: 1, y: 0 }, power: 0.5, call: { ballId: 3, pocket: 1 } }
+    expect(decodePeer(encode(m))).toEqual(m)
+    const none: PeerMsg = { type: 'shot', dir: { x: 1, y: 0 }, power: 0.5, call: null }
+    expect(decodePeer(encode(none))).toEqual(none)
+    expect(decodePeer('{"type":"shot","dir":{"x":1,"y":0},"power":0.5,"call":{"ballId":"x","pocket":1}}')).toBeNull()
+  })
+
   it('shot 消息携带可选 tip', () => {
     const m: PeerMsg = { type: 'shot', dir: { x: 1, y: 0 }, power: 0.5, tip: { x: -0.3, y: 0.5 } }
     expect(decodePeer(encode(m))).toEqual(m)

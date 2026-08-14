@@ -11,7 +11,7 @@ import type { GameState } from '../rules/types'
 
 export type PeerMsg =
   | { type: 'hello'; role: 'host' | 'guest' }
-  | { type: 'shot'; dir: Vec2; power: number; tip?: { x: number; y: number } }
+  | { type: 'shot'; dir: Vec2; power: number; tip?: { x: number; y: number }; call?: { ballId: number; pocket: number } | null }
   | { type: 'place-cue'; pos: Vec2 }
   | { type: 'state'; balls: Ball[]; gameState: GameState }
   | { type: 'restart' }
@@ -57,6 +57,10 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 function isVec(v: unknown): v is Vec2 {
   return !!v && typeof v === 'object' && isNum((v as Vec2).x) && isNum((v as Vec2).y)
 }
+// 叫袋声明（十球/14.1）：{ ballId, pocket } 均可空字段放行（break/自由球无需声明）
+function isCall(v: unknown): v is { ballId: number; pocket: number } {
+  return !!v && typeof v === 'object' && isNum((v as { ballId?: unknown }).ballId) && isNum((v as { pocket?: unknown }).pocket)
+}
 function isBall(v: unknown): v is Ball {
   if (!v || typeof v !== 'object') return false
   const b = v as Record<string, unknown>
@@ -86,7 +90,8 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
     case 'hello':
       return m.role === 'host' || m.role === 'guest' ? m as PeerMsg : null
     case 'shot':
-      return isVec(m.dir) && isNum(m.power) && (m.tip === undefined || isVec(m.tip)) ? m as PeerMsg : null
+      return isVec(m.dir) && isNum(m.power) && (m.tip === undefined || isVec(m.tip)) &&
+        (m.call === undefined || m.call === null || isCall(m.call)) ? m as PeerMsg : null
     case 'place-cue':
       return isVec(m.pos) ? m as PeerMsg : null
     case 'state':

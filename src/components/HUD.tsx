@@ -7,6 +7,33 @@ import type { NetStatus } from '../game/net/netConn'
 
 const GROUP_LABEL: Record<string, string> = { solid: '全色', stripe: '花色', eight: '8号' }
 
+// 玩法名映射：HUD 分组标签的非八球兜底文案按规则名分发（Task 8 评审修正——替换硬编码'九球'字面量）
+const RULE_LABEL: Partial<Record<GameState['rule'], string>> = {
+  eightball: '黑八',
+  nineball: '九球',
+  tenball: '十球'
+}
+
+// 袋口下标 → 方位名：按 table.pockets 顺序 [左上, 右上, 左下, 右下, 上中, 下中]
+export const POCKET_LABEL: Record<number, string> = { 0: '左上', 1: '右上', 2: '左下', 3: '右下', 4: '上中', 5: '下中' }
+
+// 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球 scores 为街机大额积分
+// （如 1200，含连杆/反弹奖励），其余玩法为正规分（7:0、57:45），禁止跨玩法套用同一格式化。
+// 种子实现：八球/九球/十球均显示双方分数；后续玩法接入后在此分支细化
+// （斯诺克真实比分；14.1 → scores[0] / 150 进度；一袋球 → scores[0] / 8，允许负分）
+export function formatScore(gameState: GameState): string {
+  const [a, b] = gameState.scores
+  switch (gameState.rule) {
+    case 'eightball':
+      return `${a} : ${b}` // 八球：现有大额积分样式
+    case 'nineball':
+    case 'tenball':
+      return `${a} : ${b}` // 局内积分（Rack 胜负制，比分仅供 HUD）
+    default:
+      return `${a} : ${b}` // 未登记玩法兜底（斯诺克/14.1/一袋球登记后细化）
+  }
+}
+
 export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onlineStatus, isHost }: {
   gameState: GameState
   settings: Settings
@@ -21,6 +48,12 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   const p2Label = isAI
     ? `AI（${settings.difficulty === 'easy' ? '简单' : settings.difficulty === 'medium' ? '中等' : '困难'}）`
     : onlineStatus ? '对方' : '玩家 2'
+  // 本端回合判定（叫袋提示仅当前击球者需要看）
+  const myTurn = settings.mode === 'ai'
+    ? gameState.currentPlayer === 0
+    : onlineStatus ? (isHost ? gameState.currentPlayer === 0 : gameState.currentPlayer === 1) : true
+  // 十球输入守卫提示：play 阶段未声明目标袋且本端回合 → 禁击球，提示先点袋口
+  const needCall = gameState.rule === 'tenball' && gameState.phase === 'play' && gameState.called === null && myTurn
 
   const playerBox = (i: 0 | 1, label: string) => {
     const active = gameState.currentPlayer === i && gameState.phase !== 'game-over'
@@ -31,11 +64,15 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
     const nextTarget = !isEight && isRegisteredRule(gameState.rule)
       ? (RULES[gameState.rule] as RuleModule<GameState>).legalTargets(gameState)[0] ?? null
       : null
+    // 十球：当前击球者显示声明（叫:3 号 → 右上袋）；未声明时兜底显示目标球/规则名
+    const myCall = active && gameState.rule === 'tenball' && gameState.called !== null
+      ? `叫:${gameState.called.ballId} 号 → ${POCKET_LABEL[gameState.called.pocket]}袋`
+      : null
     return (
       <div key={i} className={`player-box ${active ? 'active' : ''}`}>
         <span className="player-name">{label}</span>
         <span className="player-group">
-          {group ? GROUP_LABEL[group] : isEight ? '未定' : nextTarget !== null ? `下一目标球:${nextTarget}` : '九球'}
+          {myCall ?? (group ? GROUP_LABEL[group] : isEight ? '未定' : nextTarget !== null ? `下一目标球:${nextTarget}` : RULE_LABEL[gameState.rule] ?? '—')}
         </span>
         <span className="player-balls">
           {isEight &&
@@ -68,15 +105,17 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
         <button className="hud-btn" onClick={onRestart}>重开</button>
       </div>
       <div className="message">
-        {onlineStatus && gameState.currentPlayer === (isHost ? 1 : 0) && gameState.phase !== 'game-over'
-          ? '等待对方击球…'
-          : gameState.message}
+        {needCall
+          ? '请先点击袋口声明目标袋'
+          : onlineStatus && gameState.currentPlayer === (isHost ? 1 : 0) && gameState.phase !== 'game-over'
+            ? '等待对方击球…'
+            : gameState.message}
       </div>
       {gameState.phase === 'game-over' && (
         <div className="game-over-overlay">
           <div className="game-over-box">
             <h2>{gameState.winner === null ? '平局' : `玩家 ${gameState.winner + 1}${isAI && gameState.winner === 1 ? '（AI）' : ''} 获胜！`}</h2>
-            <p className="final-score">{gameState.scores[0]} : {gameState.scores[1]}</p>
+            <p className="final-score">{formatScore(gameState)}</p>
             <p>{gameState.message}</p>
             <button onClick={onRestart}>再来一局</button>
             <button onClick={onMenu}>返回菜单</button>

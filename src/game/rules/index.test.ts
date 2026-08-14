@@ -12,4 +12,8 @@ describe('RULES 注册表', () => {
     const s = RULES.nineball.createGame('ai')
     expect(s.rule).toBe('nineball')
   })
+
+  it('tenball 已登记', () => {
+    expect(RULES.tenball.createGame('ai').rule).toBe('tenball')
+  })
 })

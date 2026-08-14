@@ -69,6 +69,10 @@ export default function App() {
   useEffect(() => {
     gameStateRef.current = gameState
   }, [gameState])
+  // 本杆叫袋声明（十球/14.1）：onFire 击球瞬间从 UI 捕获写入，onShotResolved 读取后清空。
+  // 评审修正：不用 setState 同步——React 异步批量调度下，物理 settle 回调可能读到旧 called，
+  // 误判 Loss of turn；ref 写入与物理回调同帧，天然消除时序竞态
+  const currentShotCallRef = useRef<{ ballId: number; pocket: number } | null>(null)
   // online 最新值同步 ref：onShotResolved（空依赖）与 handlePeerMsg 均需读取最新 online
   const onlineRef = useRef(online)
   useEffect(() => {
@@ -174,11 +178,21 @@ export default function App() {
     if (outcome.pocketedIds.includes(0)) {
       simRef.current!.balls[0].inPlay = false
     }
+    // 本杆声明：取 ref 后立即清空（不依赖 gameStateRef.called——时序解耦见 currentShotCallRef 注释）
+    const call = currentShotCallRef.current
+    currentShotCallRef.current = null
     const prev = gameStateRef.current
-    const next = ruleModule(prev.rule).applyShot(prev, outcome)
+    const next = ruleModule(prev.rule).applyShot(prev, {
+      ...outcome,
+      called: prev.rule === 'tenball' || prev.rule === 'straight' ? call ?? undefined : undefined
+    })
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
     setGameState(next)
+    // 击球后清 UI 声明（续杆时玩家重新叫袋；game-over 保留声明字段无碍）
+    setGameState((p) => (p.rule === 'tenball' || p.rule === 'straight') && p.phase !== 'game-over'
+      ? { ...p, called: null }
+      : p)
     // host 权威：每次结算后广播权威状态（含 game-over），guest 覆盖本地乐观模拟结果
     if (onlineRef.current?.role === 'host' && onlineRef.current.net) {
       onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current!.balls, gameState: next })
@@ -208,9 +222,18 @@ export default function App() {
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'place-cue', pos })
   }, [])
 
-  // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）
-  const onFire = useCallback((dir: Vec2, power: number, tip?: { x: number; y: number }) => {
-    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip })
+  // 袋口声明回调（十球 play 阶段 GameCanvas 点击袋口触发）：写入 gameState.called 驱动
+  // 输入守卫与 HUD 显示；本杆结算携带走 currentShotCallRef（onFire 捕获），此处的 state 仅 UI 用
+  const onCallShot = useCallback((call: { ballId: number; pocket: number } | null) => {
+    setGameState((prev) => (prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: call } : prev)
+  }, [])
+
+  // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）。
+  // call 为击球瞬间的 UI 声明（GameCanvas 传入）：写入 currentShotCallRef 与 React 时序解耦，
+  // 并随 shot 消息发送给 host（host 权威结算侧消费，Task 21 接线）
+  const onFire = useCallback((dir: Vec2, power: number, tip?: { x: number; y: number }, call?: { ballId: number; pocket: number } | null) => {
+    if (call) currentShotCallRef.current = call
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip, call })
   }, [])
 
   // 重摆（开球 8 号进袋）
@@ -276,7 +299,10 @@ export default function App() {
     gameState.phase !== 'game-over' &&
     !gameState.needsRerack &&
     onlineOk &&
-    (settings.mode === 'pvp' ? myTurn : settings.mode === 'ai' ? gameState.currentPlayer === 0 : myTurn)
+    (settings.mode === 'pvp' ? myTurn : settings.mode === 'ai' ? gameState.currentPlayer === 0 : myTurn) &&
+    // 十球输入守卫：play 阶段必须先点袋口声明目标袋才能击球（break/自由球阶段免声明，
+    // Open Break 无需叫袋）。未声明时禁击球，HUD 提示"请先点击袋口声明目标袋"
+    !(gameState.rule === 'tenball' && gameState.phase === 'play' && gameState.called === null)
 
   // 重开：guest 发 restart 由 host 权威重开并广播；host 本地重开 + 广播；单机直接重开
   const onRestartClick = () => {
@@ -328,6 +354,7 @@ export default function App() {
       <GameCanvas
         sim={simRef.current!}
         rule={gameState.rule}
+        gameState={gameState}
         controlMode={settings.control}
         enabled={inputEnabled}
         // 自由球（含白球在桌的非落袋犯规）与开球阶段都可摆放；否则非落袋犯规后玩家无法摆自由球
@@ -335,6 +362,7 @@ export default function App() {
         cueConstraint={gameState.phase === 'break' ? 'behind-head-string' : 'free'}
         onShotResolved={onShotResolved}
         onCuePlaced={onCuePlaced}
+        onCallShot={onCallShot}
         onFire={onFire}
         sound={soundRef.current}
       />
