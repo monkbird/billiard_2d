@@ -1,7 +1,7 @@
 import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
-  K_SIDE, K_ROLL, K_TIP_LOSS
+  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import type { Vec2 } from './vec'
@@ -42,11 +42,14 @@ export function shoot(sim: Simulation, dir: Vec2, power: number, tip?: { x: numb
   const v0 = power * MAX_SHOT_SPEED
   cue.vel = vScale(d, v0)
   if (tip) {
-    // 击球点偏移：y 沿击球方向（高低杆）、x 垂直（塞）；初始自旋与速度损失
-    const z = K_SIDE * tip.x * v0
-    const f = K_ROLL * tip.y * v0
+    // 击球点偏移：y 沿击球方向（高低杆）、x 垂直（塞）；初始自旋与速度损失。
+    // 夹紧到 [−SPIN_MAX_TIP, SPIN_MAX_TIP]：防止越界 tip 使速度损失系数为负、球反向出杆
+    const cx = vClamp(tip.x, -SPIN_MAX_TIP, SPIN_MAX_TIP)
+    const cy = vClamp(tip.y, -SPIN_MAX_TIP, SPIN_MAX_TIP)
+    const z = K_SIDE * cx * v0
+    const f = K_ROLL * cy * v0
     cue.spin = { z, f }
-    cue.vel = vScale(d, v0 * (1 - K_TIP_LOSS * (tip.x * tip.x + tip.y * tip.y)))
+    cue.vel = vScale(d, v0 * (1 - K_TIP_LOSS * (cx * cx + cy * cy)))
   } else {
     cue.spin = undefined
   }

@@ -172,4 +172,16 @@ describe('shoot 击球点与自旋', () => {
     expect(cue.spin).toBeUndefined()
     expect(cue.vel.x).toBeCloseTo(1200, 0)
   })
+
+  it('越界 tip 被夹紧：不反向出杆、自旋按上限计', () => {
+    const sim = createSimulation([ball(0, 100, 100)], table)
+    shoot(sim, { x: 1, y: 0 }, 0.5, { x: 2, y: 2 })
+    const cue = sim.balls[0]
+    // 未夹紧时 (1-0.15·8) < 0，球沿 dir 反向飞出
+    expect(cue.vel.x).toBeGreaterThan(0)
+    // 夹紧到 SPIN_MAX_TIP=0.7：v0' = 1200·(1-0.15·0.98) ≈ 1023.6
+    expect(cue.vel.x).toBeCloseTo(1200 * (1 - 0.15 * (0.7 * 0.7 + 0.7 * 0.7)), 1)
+    expect(cue.spin!.z).toBeCloseTo(0.6 * 0.7 * 1200, 1)
+    expect(cue.spin!.f).toBeCloseTo(1.0 * 0.7 * 1200, 1)
+  })
 })
