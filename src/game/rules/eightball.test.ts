@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyShot, confirmCuePlaced, countRemaining, createGame } from './eightball'
+import { applyShot, confirmCuePlaced, countRemaining, createGame, legalTargets, placeCueConstraint } from './eightball'
 import type { GameState } from './eightball'
 import type { ShotOutcome } from './types'
 import type { BallGroup } from '../types'
@@ -221,5 +221,21 @@ describe('反弹奖励计分', () => {
   it('碰库数超过 3 库按 3 库封顶奖励', () => {
     const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 5 } }))
     expect(s.scores[0]).toBe(100 + 540)
+  })
+})
+
+describe('RuleModule 接口', () => {
+  it('createGame 置 rule 判别为 eightball', () => {
+    const g = createGame('ai')
+    expect(g.rule).toBe('eightball')
+    expect(g.phase).toBe('break')
+  })
+  it('八球 legalTargets:花色未定时全组开放(任意非8号)', () => {
+    const g = createGame('ai')
+    // 注:默认 sort() 按字典序(10 < 2),集合比较需数值比较器
+    expect(legalTargets(g).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15])
+  })
+  it('八球开球阶段自由球约束为开球线后', () => {
+    expect(placeCueConstraint(createGame('ai'))).toBe('behind-head-string')
   })
 })
