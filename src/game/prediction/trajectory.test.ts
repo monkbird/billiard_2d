@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
 import { createTable } from '../table'
-import { BALL_RADIUS, CORNER_POCKET_R, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, CORNER_POCKET_R, K_SIDE, K_TIP_LOSS, MAX_SHOT_SPEED, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
-import { vDot, vNorm } from '../physics/vec'
+import { vDot, vNorm, vSub } from '../physics/vec'
 
 const table = createTable()
 
@@ -243,5 +243,32 @@ describe('tracePath 自旋', () => {
     expect(pred.points[1].x).toBeLessThan(100)
     // 回拉终点与引擎实际一致
     expect(Math.abs(pred.points[pred.points.length - 1].x - sim.balls[0].pos.x)).toBeLessThan(20)
+  })
+
+  it('侧旋碰库：z≠0 的库壁 pull 弯曲方向与引擎一致（容差 3°）', () => {
+    // 引擎映射：z = K_SIDE·tip.x·v0，出杆速度含 tip 损失；tracePath 取相同初值
+    const dir = { x: 0.8, y: -0.6 }
+    const speed = 1800
+    const tipX = 0.6
+    const z0 = K_SIDE * tipX * speed
+    const vInit = speed * (1 - K_TIP_LOSS * tipX * tipX)
+    // 引擎：单球带侧旋出杆，单子步推进，在第一次碰库事件时读取速度方向（含 RAIL_SPIN_K·z pull）
+    const sim = createSimulation([{ id: 0, pos: { x: 200, y: 100 }, vel: { x: 0, y: 0 }, radius: BALL_RADIUS, inPlay: true }], table)
+    shoot(sim, dir, speed / MAX_SHOT_SPEED, { x: tipX, y: 0 })
+    let railDir: { x: number; y: number } | null = null
+    for (let i = 0; i < 3000 && railDir === null && !isSettled(sim); i++) {
+      const before = sim.events.length
+      stepSimulation(sim, 1 / 240)
+      for (let e = before; e < sim.events.length; e++) {
+        if (sim.events[e].type === 'rail') railDir = vNorm(sim.balls[0].vel)
+      }
+    }
+    expect(railDir).not.toBeNull()
+    // 预测：同初始条件的 tracePath，第二段方向 = 碰库 pull 后的方向
+    const pred = tracePath({ x: 200, y: 100 }, dir, vInit, table, 4, { z: z0, f: 0 })
+    expect(pred.points.length).toBeGreaterThanOrEqual(3)
+    const seg2 = vNorm(vSub(pred.points[2], pred.points[1]))
+    const dot = vDot(seg2, railDir!)
+    expect((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI).toBeLessThan(3)
   })
 })
