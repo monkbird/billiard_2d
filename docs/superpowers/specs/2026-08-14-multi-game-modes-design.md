@@ -60,11 +60,14 @@ export type GameState = BaseGameState & (
   | { rule: 'tenball';   scores: [number, number]; called: { ballId: number; pocket: number } | null }
   | { rule: 'snooker';   scores: [number, number]; redsLeft: number; colorOn: BallColor | null;
       freeBall: number | null; spotPending: number[] /*待复位彩球 id*/ }
-  | { rule: 'straight';  scores: [number, number]; target: number /*150*/; breakBallId: number | null }
+  | { rule: 'straight';  scores: [number, number]; target: number /*150*/; breakBallId: number | null;
+      called: { ballId: number; pocket: number } | null }
   | { rule: 'onepocket'; scores: [number, number]; pockets: [number, number] /*袋口下标*/;
       ballsToWin: [number, number] }
 )
 ```
+
+> **scores 语义澄清**:9球/10球为 **Rack 胜负制**——`winner` 只由打进目标球(9 号/10 号)触发,`scores` 按球号累加仅为 HUD 积分,与胜负判定无关。14.1/斯诺克/一袋球中 scores 是真实计分。
 
 ### 2.2 统一模块接口
 
@@ -76,7 +79,9 @@ export interface RuleModule<S extends GameState> {
   legalTargets(state: S): number[]      // 合法目标球 id → AI 决策与目标高亮
   rackBalls(table: TableGeom): Ball[]
   ballStyle(id: number): BallAppearance // 颜色/是否画号码
-  placeCueConstraint(state: S): 'behind-head-string' | 'free'  // 自由球摆放约束
+  placeCueConstraint(state: S): 'behind-head-string' | 'snooker-d' | 'free'
+  // 美式:整条开球线后矩形区域;斯诺克:D 区半圆(以开球线中点为圆心,半径约 4.5×球径);
+  // free:台面任意位置。GameCanvas 摆放约束与 AI 摆放均按此实现
 }
 export const RULES: Record<Rule, RuleModule<GameState>>
 ```
@@ -116,33 +121,43 @@ export const RULES: Record<Rule, RuleModule<GameState>>
 ### 4.2 10球
 
 - 严格顺序 + **叫球叫袋**(击球前声明目标球和袋口)
-- 进袋球非所叫目标 → 无效且犯规,**球留在袋内不摆回、不计分**;不能顺带打进非目标球
+- **未按声明进球**(进错袋、蒙进非声明球)→ **Loss of turn,不是犯规**:球留在袋内不摆回、不计分,换对方击球,**不给自由球**(维持进攻/防守平衡)
+- 犯规(白球进袋 / 未先碰最小号 / 未碰库)→ 对方任意位置自由球
 - 开球进 10 号 → 重摆重开(不判胜)
-- 犯规:白球进袋 / 未先碰最小号 / 未碰库 / 未声明 → 对方任意位置自由球
-- 计分:进 n 号 +n 分
+- 计分:进 n 号 +n 分(仅 HUD 积分,Rack 胜负制,winner 只由打进 10 号触发)
 
 ### 4.3 斯诺克(最重)
 
 - 红→彩交替:红 1 分、彩按分值(黄2绿3棕4蓝5粉6黑7);红球未清完时彩球进袋记分后**复位**
 - 红球清完后按分值顺序打彩球,不再复位;最后黑球后平局 → 重摆黑球加赛
-- 犯规罚分:至少 4 分,按犯规时最高相关球分值罚(碰黑犯规罚 7),**罚分加给对方**;白球进袋/未碰球/未先碰正确球均犯规
-- **free ball**:对方犯规后白球被斯诺克(白球两侧最近球非红球)→ 可指定任一彩球当红球打,进袋记 1 分后复位
-- 白球进袋或犯规后:对方在 D 区(开球线后,沿用 headString)摆白球
+- **犯规罚分**:至少 4 分,按犯规时最高相关球分值罚(碰黑犯规罚 7),罚分加给对方;白球进袋(In-off)/飞台/未碰球/未先碰正确球均犯规
+- **白球处置(关键差异,区分两种情况)**:
+  - **In-off(白球进袋)或飞出台面** → 白球拿回 **D 区**手摆,对方击球
+  - **普通犯规**(先碰错球、未碰球、未碰库)→ **白球留在原位**,对方从原位击球(对方被斯诺克时获得 free ball,见下)
+- **free ball**:对方犯规后白球被斯诺克(白球到任一红球的直线被其他球挡住)→ 可指定任一彩球当红球打,进袋记 1 分后复位
+- **miss 判定不实现**:引擎无法判定击球意图,空杆一律按普通犯规罚分+换人(文档注明为引擎限制的简化)
 - 胜者=得分高者,无目标分数
 
 ### 4.4 14.1 连续式
 
-- 任何球都是合法目标,每进一球 +1 分,先到 **150 分**胜(已确认)
-- 打进 14 球后:15 球重摆回三角,最后一颗留原位当"破坏球",白球原位继续(进袋则 D 区摆)
+- 每杆**叫球叫袋**(与 10 球同一套 UI/状态/AI 机制,含开球声明);未按声明进球 = Loss of turn(球留袋、换对方、不给自由球,同 10 球)
+- 每进一球 +1 分,先到 **150 分**胜(已确认)
+- **重摆(笔误修正)**:打进 14 球后,已进的 **14 颗**重摆回三角(顶点位置空出),第 15 颗留原位当"破坏球";白球原位继续(进袋则 D 区摆)
+- **三角区冲突处理**:重摆前判定台面两颗剩余球位置——
+  - 破坏球在三角区内 → 移至置球点(foot spot);置球点被白球占 → 移至开球线(head string)中点
+  - 白球在三角区内 → 白球移至开球线后(D 区自由球)
+  - 复用 `placeBall` 强制位移
 - 犯规:白球进袋 / 未碰任何球 / 未碰库 → 罚 1 分给对方 + 白球 D 区摆
 - 开球:白球 D 区,需至少 2 球碰库(完整规则)
 
 ### 4.5 一袋球
 
 - 双方各认领一个袋口,只能往自己袋口打;打进自己袋口 +1,**打进对方袋口算对方 +1**
-- 先到 8 颗胜;犯规(白球进袋)→ 对方任意位置自由球 + 罚 1 颗给对方
+- **选袋范围(修正)**:仅 **foot 端(球堆端)两个角袋**可选(6 袋口中固定两袋),不能选顶袋或中袋
+- **罚分(修正)**:犯规(白球进袋 / 未碰任何球 / 未碰库)→ **扣自己 1 分(可为负分)**,若犯规方此前有进球,则拿一颗自己进的球**复位到底点**(foot spot);未进球则只扣分。白球由对方自由摆放(任意位置)
+- 先到 8 颗胜
 - 开球:白球 D 区,只炸散不计分
-- 选袋:开球前 `phase: 'pick-pocket'` 双方轮流点击袋口,不能同袋
+- 选袋:开球前 `phase: 'pick-pocket'` 双方轮流点击袋口,不能同袋(因只有两袋可选,玩家 0 选定后玩家 1 自动取得另一袋)
 
 ## 5. UI 层
 
@@ -168,7 +183,7 @@ export const RULES: Record<Rule, RuleModule<GameState>>
 ### 5.4 斯诺克彩球复位(物理层新增能力)
 
 - 彩球进袋在规则层标记 `spotPending`,App 层经 `placeBall(sim, id, pos)` **单球复位**(不重建 sim,保留白球与其余球位置;现有 needsRerack 全量重建不适用)
-- 点位被占:最高分空点位 → 全部被占时最近处
+- **复位优先级(修正为标准逻辑)**:本球自身点位 → 被占则找最高分空点位 → 全部被占则沿置球点向顶库方向的纵向线找最近无碰撞空位(校验与台边/红球不重叠,防卡死)
 - engine 新增 `placeBall`(校验重叠、复位 inPlay);D 区摆放复用现有 `placeCueBall(..., 'behind-head-string')`
 
 ## 6. AI 层
@@ -182,7 +197,9 @@ export const RULES: Record<Rule, RuleModule<GameState>>
 ## 7. 联机层
 
 - `protocol.ts`:创建/加入房间消息加 `rule`,服务器 room 记录玩法,重连恢复同 rule
-- `PeerMsg['shot']` 增加 `call?: { ballId; pocket }`,10球声明由 host 权威校验
+- `PeerMsg` 扩展:
+  - `{ type: 'shot'; call?: { ballId; pocket } }` — 10球/14.1 声明**原子携带在 shot 消息中**(保证 host 权威结算前声明已就位)
+  - `{ type: 'pick-pocket'; pocketIndex: number }` — 一袋球选袋(guest → host)
 - `state` 消息 gameState 已含 rule 判别,guest 侧分发一致,无其他改动
 
 ## 8. 统计层
@@ -192,9 +209,14 @@ export const RULES: Record<Rule, RuleModule<GameState>>
 
 ## 9. 测试策略
 
-- 每玩法一个 `rules/<name>.test.ts` 纯函数单测,覆盖:9球借球胜、10球叫错袋犯规、斯诺克罚分/彩球复位/free ball/平局黑球、14.1 重摆、一袋球进对方袋算对方分
+- 每玩法一个 `rules/<name>.test.ts` 纯函数单测,覆盖:
+  - 9球:借球胜、开球进 9 号直接胜、未先碰最小号犯规
+  - 10球:叫错袋/蒙进非声明球 = **Loss of turn(无自由球)**,白球进袋=自由球,开球进 10 号重摆
+  - 斯诺克:罚分(4 分起、按分值上浮)、**in-off 回 D 区 vs 普通犯规白球留原位**、彩球复位优先级(自身点位/最高分空位/纵向找位)、free ball、平局黑球加赛、红彩交替
+  - 14.1:叫球叫袋、14 球重摆(顶点空位)、三角区冲突位移(破坏球/白球)、150 分制
+  - 一袋球:进对方袋算对方分、犯规扣自己 1 分(负分)+ 拿球复位、仅 foot 端两袋可选
 - **重构验收:现有 eightball.test.ts 全绿 = 八球行为未变**
-- engine `placeBall` 单测;verify.mjs 截图扩展六玩法开球画面
+- engine `placeBall` 单测(含重叠校验);verify.mjs 截图扩展六玩法开球画面
 
 ## 10. 分阶段实施顺序(每阶段可独立验证)
 
@@ -203,10 +225,10 @@ export const RULES: Record<Rule, RuleModule<GameState>>
 | 0 | 规则层骨架:判别联合 + RULES 注册表 + 八球平移为模块 + App/HUD/AI 走分发 | 现有测试全绿、游戏照常 |
 | 1 | 摆球×6 + 外观映射 + Menu 玩法选择 + settings.rule | 菜单可选玩法、开球画面正确 |
 | 2 | 9球(最简单,验证架构) | 9球完整可玩 |
-| 3 | 10球:叫球叫袋 UI + state + AI 叫袋 | 10球完整可玩 |
-| 4 | 14.1:重摆 + 150 分制 | 14.1 完整可玩 |
-| 5 | 一袋球:选袋 phase + 袋口计分 + HUD | 一袋球完整可玩 |
-| 6 | 斯诺克:彩球复位(placeBall)+ 罚分 + free ball + D区 + 平局黑球 | 斯诺克完整可玩 |
+| 3 | 10球:叫球叫袋 UI + state + AI 叫袋 + Loss of turn 判罚 | 10球完整可玩 |
+| 4 | 14.1:叫球叫袋复用 + 14 球重摆(三角区冲突位移)+ 150 分制 | 14.1 完整可玩 |
+| 5 | 一袋球:pick-pocket 选袋(foot 端两袋)+ 袋口计分 + 罚分拿球复位 + HUD | 一袋球完整可玩 |
+| 6 | 斯诺克:彩球复位(placeBall)+ in-off/普通犯规区分 + 罚分 + free ball + snooker-d 约束 + 平局黑球 | 斯诺克完整可玩 |
 | 7 | AI 模式化:legalTargets 驱动 + 各玩法策略 | 六玩法 AI 可对打 |
 | 8 | 联机:protocol rule + shot.call + 服务器 | 六玩法联机可玩 |
 | 9 | 统计扩展 + 截图验证 + README | 全部验收通过 |
