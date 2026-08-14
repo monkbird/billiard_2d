@@ -398,7 +398,7 @@ interface GameCanvasProps {
   cueConstraint: 'free' | 'behind-head-string'
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
-  onCallShot?: (call: { ballId: number; pocket: number } | null) => void  // 袋口点击声明（十球 play 阶段）
+  onCallShot?: (call: { ballId: number; pocket: number } | null) => void  // 袋口点击声明（十球/14.1 play 阶段）
   onFire?: (dir: Vec2, power: number, tip: { x: number; y: number }, call?: { ballId: number; pocket: number } | null) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）；call 为击球瞬间的 UI 声明
   sound: SoundFX                     // 帧内新事件时触发音效
 }
@@ -427,7 +427,7 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   const ruleRef = useRef(rule)
   // gameState 经 ref 供事件处理器/loop 读取（主 effect 只挂载一次，不能闭包捕获每帧变化的 prop）
   const gameStateRef = useRef(gameState)
-  // 叫袋交互（十球 play 阶段）：
+  // 叫袋交互（十球/14.1 play 阶段）：
   // - hoverPocketRef：鼠标靠近袋口（距离 < 袋半径+20）的袋口下标，loop 画高亮（仅 ref，无需重渲染）
   // - localCallRef：本端声明的 call。事件处理器乐观写入（onCallShot 同步 onFire 携带，消除 React 时序），
   //   prop 同步 effect 里以 gameState.called 为准回写（结算后 App 清空声明时本地引用同步清空，
@@ -479,10 +479,11 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     return { x: (e.clientX - rect.left) * scaleX - MARGIN, y: (e.clientY - rect.top) * scaleY - MARGIN }
   }
 
-  // 鼠标下的袋口（叫袋交互）：仅十球 play 阶段返回命中下标，其余返回 null
+  // 鼠标下的袋口（叫袋交互）：十球/14.1 的 play 阶段返回命中下标，其余返回 null
+  // （14.1 开球非叫球、free-ball 无进球——break/free-ball 阶段免声明，与十球同门控）
   const pocketIndexAt = (p: { x: number; y: number }): number | null => {
     const g = gameStateRef.current
-    if (g.rule !== 'tenball' || g.phase !== 'play') return null
+    if ((g.rule !== 'tenball' && g.rule !== 'straight') || g.phase !== 'play') return null
     for (let i = 0; i < sim.table.pockets.length; i++) {
       const pk = sim.table.pockets[i]
       if (vDist(p, pk.pos) < pk.radius + CALL_HOVER_PAD) return i
@@ -490,13 +491,12 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     return null
   }
 
-  // 袋口点击声明/改选/取消：声明球恒为顺序制合法目标（最小在台球）——禁声明非合法球，
-  // 否则蒙进 10 号可"提前消球"且不判胜（10 号出台后合法目标为空，对局死锁）。点击同袋取消，点其他袋改。
-  // 目前仅 tenball 触发（straight 登记后 Task 13 扩展同一交互）
+  // 袋口点击声明/改选/取消：声明球恒为合法目标——十球为顺序制最小在台球、14.1 无顺序制
+  // 取最小在台球（禁声明非合法球：蒙进 10 号可"提前消球"且不判胜，对局死锁）。点击同袋取消，点其他袋改。
   const declarePocket = (pocketIndex: number) => {
     const g = gameStateRef.current
-    if (g.rule !== 'tenball') return
-    const target = RULES.tenball.legalTargets(g)[0] ?? null
+    if (g.rule !== 'tenball' && g.rule !== 'straight') return
+    const target = (g.rule === 'tenball' ? RULES.tenball.legalTargets(g)[0] : RULES.straight.legalTargets(g)[0]) ?? null
     if (target === null) return // 无合法目标（防御分支：对局应已结束）
     const next = localCallRef.current?.pocket === pocketIndex ? null : { ballId: target, pocket: pocketIndex }
     localCallRef.current = next
@@ -761,9 +761,9 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       }
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
-      // 叫袋标记（十球 play 阶段）：已声明袋口画琥珀圈；鼠标靠近袋口（< 袋半径+20）画绿色高亮圈
+      // 叫袋标记（十球/14.1 play 阶段）：已声明袋口画琥珀圈；鼠标靠近袋口（< 袋半径+20）画绿色高亮圈
       const gs = gameStateRef.current
-      if (gs.rule === 'tenball' && gs.phase === 'play') {
+      if ((gs.rule === 'tenball' || gs.rule === 'straight') && gs.phase === 'play') {
         const call = localCallRef.current
         if (call) {
           const pk = sim.table.pockets[call.pocket]

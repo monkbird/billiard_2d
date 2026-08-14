@@ -5,12 +5,13 @@ import type { GameState, Rule, RuleModule } from './types'
 import * as eightball from './eightball'
 import * as nineball from './nineball'
 import * as tenball from './tenball'
+import * as straight from './straight'
 
 // 已落地实现的规则集合（阶段 0 仅八球；后续规则实现后逐项加入）。
 // 用该子集做映射类型而非 Record<Rule, ...>：Record 要求六种规则全部登记，
 // 阶段 0 无法满足；子集映射同时保证索引 RULES[state.rule] 返回该规则专属状态
 // （无需强转即可拿到 EightBallState 等具体形状）
-export type RegisteredRule = 'eightball' | 'nineball' | 'tenball'
+export type RegisteredRule = 'eightball' | 'nineball' | 'tenball' | 'straight'
 
 export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rule: R }>> } = {
   eightball: {
@@ -39,6 +40,15 @@ export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rul
     rackBalls: tenball.rackBalls,
     ballStyle: tenball.ballStyle,
     placeCueConstraint: tenball.placeCueConstraint
+  },
+  straight: {
+    createGame: straight.createGame,
+    applyShot: straight.applyShot,
+    confirmCuePlaced: straight.confirmCuePlaced,
+    legalTargets: straight.legalTargets,
+    rackBalls: straight.rackBalls,
+    ballStyle: straight.ballStyle,
+    placeCueConstraint: straight.placeCueConstraint
   }
 }
 

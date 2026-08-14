@@ -11,7 +11,8 @@ const GROUP_LABEL: Record<string, string> = { solid: '全色', stripe: '花色',
 const RULE_LABEL: Partial<Record<GameState['rule'], string>> = {
   eightball: '黑八',
   nineball: '九球',
-  tenball: '十球'
+  tenball: '十球',
+  straight: '14.1'
 }
 
 // 袋口下标 → 方位名：按 table.pockets 顺序 [左上, 右上, 左下, 右下, 上中, 下中]
@@ -19,8 +20,8 @@ export const POCKET_LABEL: Record<number, string> = { 0: '左上', 1: '右上', 
 
 // 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球 scores 为街机大额积分
 // （如 1200，含连杆/反弹奖励），其余玩法为正规分（7:0、57:45），禁止跨玩法套用同一格式化。
-// 种子实现：八球/九球/十球均显示双方分数；后续玩法接入后在此分支细化
-// （斯诺克真实比分；14.1 → scores[0] / 150 进度；一袋球 → scores[0] / 8，允许负分）
+// 种子实现：八球/九球/十球均显示双方分数；14.1 显示进度（当前分 / 150 目标）；
+// 后续玩法接入后在此分支细化（斯诺克真实比分；一袋球 → scores[0] / 8，允许负分）
 export function formatScore(gameState: GameState): string {
   const [a, b] = gameState.scores
   switch (gameState.rule) {
@@ -29,8 +30,10 @@ export function formatScore(gameState: GameState): string {
     case 'nineball':
     case 'tenball':
       return `${a} : ${b}` // 局内积分（Rack 胜负制，比分仅供 HUD）
+    case 'straight':
+      return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
     default:
-      return `${a} : ${b}` // 未登记玩法兜底（斯诺克/14.1/一袋球登记后细化）
+      return `${a} : ${b}` // 未登记玩法兜底（斯诺克/一袋球登记后细化）
   }
 }
 
@@ -52,8 +55,8 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   const myTurn = settings.mode === 'ai'
     ? gameState.currentPlayer === 0
     : onlineStatus ? (isHost ? gameState.currentPlayer === 0 : gameState.currentPlayer === 1) : true
-  // 十球输入守卫提示：play 阶段未声明目标袋且本端回合 → 禁击球，提示先点袋口
-  const needCall = gameState.rule === 'tenball' && gameState.phase === 'play' && gameState.called === null && myTurn
+  // 叫袋输入守卫提示（十球/14.1）：play 阶段未声明目标袋且本端回合 → 禁击球，提示先点袋口
+  const needCall = (gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.phase === 'play' && gameState.called === null && myTurn
 
   const playerBox = (i: 0 | 1, label: string) => {
     const active = gameState.currentPlayer === i && gameState.phase !== 'game-over'
@@ -64,8 +67,8 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
     const nextTarget = !isEight && isRegisteredRule(gameState.rule)
       ? (RULES[gameState.rule] as RuleModule<GameState>).legalTargets(gameState)[0] ?? null
       : null
-    // 十球：当前击球者显示声明（叫:3 号 → 右上袋）；未声明时兜底显示目标球/规则名
-    const myCall = active && gameState.rule === 'tenball' && gameState.called !== null
+    // 十球/14.1：当前击球者显示声明（叫:3 号 → 右上袋）；未声明时兜底显示目标球/规则名
+    const myCall = active && (gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.called !== null
       ? `叫:${gameState.called.ballId} 号 → ${POCKET_LABEL[gameState.called.pocket]}袋`
       : null
     return (
@@ -80,7 +83,8 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
               <i key={k} className={`ball-dot ${group === 'stripe' ? 'stripe' : ''}`} />
             ))}
         </span>
-        <span className="player-score">{gameState.scores[i]}</span>
+        {/* 14.1 显示进度（当前分 / 150 目标），其余玩法显示原始分 */}
+        <span className="player-score">{gameState.rule === 'straight' ? `${gameState.scores[i]} / ${gameState.target}` : gameState.scores[i]}</span>
       </div>
     )
   }

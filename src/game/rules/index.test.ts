@@ -16,4 +16,8 @@ describe('RULES 注册表', () => {
   it('tenball 已登记', () => {
     expect(RULES.tenball.createGame('ai').rule).toBe('tenball')
   })
+
+  it('straight 已登记', () => {
+    expect(RULES.straight.createGame('ai').rule).toBe('straight')
+  })
 })

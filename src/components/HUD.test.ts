@@ -24,4 +24,9 @@ describe('formatScore(比分按 rule 分发,八球 scores 契约保护)', () => 
     const ten: GameState = { ...base, rule: 'tenball', scores: [3, 2], called: null }
     expect(formatScore(ten)).toBe('3 : 2')
   })
+
+  it('14.1 显示进度分(当前分 / 150 目标)', () => {
+    const g: GameState = { ...base, rule: 'straight', scores: [12, 8], target: 150, breakBallId: null, called: null }
+    expect(formatScore(g)).toBe('12 / 150')
+  })
 })
