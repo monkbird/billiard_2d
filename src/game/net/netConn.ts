@@ -32,7 +32,9 @@ export class NetConn {
   private readonly url: string
   private readonly role: 'host' | 'guest'
   private readonly room: string
-  private readonly token?: string
+  // guest 凭 token 重连：首次 join 时服务器签发（room-joined），保存后重连回传，
+  // 使 30s 保留窗口内只有原 guest 能取回槽位（无 token 的新连接被服务端拒绝）
+  private token?: string
   private readonly createSocket: (url: string) => SocketLike
   private readonly retryBaseMs: number
   private readonly maxRetries: number
@@ -88,8 +90,24 @@ export class NetConn {
   }
   on(e: Partial<NetConnEvents>): void { Object.assign(this.events, e) }
 
+  // 非法地址（如 'abc'）会令 new WebSocket() 同步抛异常——构造前校验，失败走 error 终态
+  // （与 room-not-found 一致：置 error + 停止连接），避免裸异常崩溃
+  private static isValidWsUrl(u: string): boolean {
+    try {
+      const p = new URL(u)
+      return p.protocol === 'ws:' || p.protocol === 'wss:'
+    } catch {
+      return false
+    }
+  }
+
   private openSocket(): void {
     if (this.stopped) return
+    if (!NetConn.isValidWsUrl(this.url)) {
+      this.setStatus('error')
+      this.stop()
+      return
+    }
     this.setStatus(this.retries > 0 ? 'reconnecting' : this.role === 'host' ? 'waiting' : 'connecting')
     const sock = this.createSocket(this.url)
     this.socket = sock
@@ -127,6 +145,8 @@ export class NetConn {
         this.sendPeer({ type: 'hello', role: this.role })
         break
       case 'room-joined':
+        // 保存服务器签发的 token（room-joined 载荷校验保证为字符串），断线重连时回传
+        this.token = server.token
         this.setStatus('connected')
         this.sendPeer({ type: 'hello', role: this.role })
         break
@@ -144,7 +164,12 @@ export class NetConn {
         break
       }
       case 'peer-left': this.events.onPeerLeft(); break
-      case 'room-closed': this.setStatus('closed'); this.events.onRoomClosed(); break
+      case 'room-closed':
+        this.setStatus('closed')
+        this.events.onRoomClosed()
+        // 房间已销毁、连接无意义：停止连接避免 socket/退避定时器残留（否则重连循环会反复 join 已销毁的房间）
+        this.stop()
+        break
       default: break
     }
   }

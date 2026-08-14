@@ -346,8 +346,10 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 2 }))).not.toContain('online-ace')
     expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 3 }))).toContain('online-ace')
     expect(ids(base({ difficulty: null, winner: 1, onlineRole: 'guest' }), totals({ onlineWins: 3 }))).toContain('online-ace')
-    // host 输局（winner=1 且 host）不计本机胜；无 onlineRole 的纯 pvp 不计联机
+    // host 输局（winner=1 且 host）不计本机胜；guest 输局（winner=0 即 host 赢）也不计
+    //（旧实现把 guest 视角 winner=0 误解锁联机胜场成就）；无 onlineRole 的纯 pvp 不计联机
     expect(ids(base({ difficulty: null, winner: 1, onlineRole: 'host' }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
+    expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'guest' }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
     expect(ids(base({ winner: 0 }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
   })
 

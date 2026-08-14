@@ -54,10 +54,11 @@ export function requiredPower(aimLen: number, potLen: number, cutAngle: number):
   return Math.min(Math.max(v0 / MAX_SHOT_SPEED, 0.12), 1)
 }
 
-// 翻袋力度：目标球碰库后速度 ×RESTITUTION_RAIL（0.82），
-// 直射模型算出的速度经碰库损耗后滚不到袋口——需补 1/0.82 ≈ 1.22 倍
-export function bankRequiredPower(aimLen: number, potLen: number, cutAngle: number): number {
-  const vObj = (potLen * FRICTION_K + MIN_STOP_SPEED) / TRANSFER / RESTITUTION_RAIL
+// 翻袋力度：目标球每碰一次库速度 ×RESTITUTION_RAIL（0.82），
+// 直射模型算出的速度经碰库损耗后滚不到袋口——需按碰库次数补 1/0.82^bankCount 倍。
+// 旧实现只补一次，两库候选（bankCount=2）系统性偏轻约 22%，hard 难度两库搜索基本白费
+export function bankRequiredPower(aimLen: number, potLen: number, cutAngle: number, bankCount = 1): number {
+  const vObj = (potLen * FRICTION_K + MIN_STOP_SPEED) / TRANSFER / Math.pow(RESTITUTION_RAIL, bankCount)
   const vContact = vObj / Math.max(Math.cos(cutAngle), 0.15)
   const v0 = (vContact + FRICTION_K * aimLen) * 1.12
   return Math.min(Math.max(v0 / MAX_SHOT_SPEED, 0.12), 1)
@@ -146,7 +147,7 @@ export function findPotCandidates(
     if (isPathBlocked(cuePos, aimDir, aimLen, [0, t.id], balls, R)) return
     const cutAngle = Math.acos(Math.min(1, Math.max(-1, vDot(aimDir, potDir))))
     if (cutAngle > 65 * DEG) return
-    const power = bankCount > 0 ? bankRequiredPower(aimLen, potLen, cutAngle) : requiredPower(aimLen, potLen, cutAngle)
+    const power = bankCount > 0 ? bankRequiredPower(aimLen, potLen, cutAngle, bankCount) : requiredPower(aimLen, potLen, cutAngle)
     // 超全力的线路：进袋窗口太窄，容易炸袋口或走位失控，不如放弃
     if (power > 0.95) return
     // 反弹奖励半权重计入评分：多库线路值得尝试（规则层反弹进袋有额外加分），验证层兜底打不进的

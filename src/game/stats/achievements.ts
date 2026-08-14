@@ -137,9 +137,10 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('marshal-50', record.winner === 0 && totals.wins >= 50)
   unlock('online-novice', totals.onlineGames >= 1)
   // 联机记录落库时 mode 已转 pvp，onlineRole 的存在即联机标记。
-  // "本机获胜"：host 视角 winner=0；guest 视角 winner=1 且角色为 guest
+  // "本机获胜"：host 为玩家 0（winner=0 即本机赢），guest 为玩家 1（winner=1 即本机赢）；
+  // 旧实现 guest 视角把 winner=0（host 赢）误解锁联机胜场成就
   const isOnline = record.onlineRole !== undefined
-  const onlineWin = isOnline && (record.winner === 0 || (record.onlineRole === 'guest' && record.winner === 1))
+  const onlineWin = isOnline && record.winner === (record.onlineRole === 'guest' ? 1 : 0)
   unlock('online-ace', onlineWin && totals.onlineWins >= 3)
   unlock('online-master', onlineWin && totals.onlineWins >= 10)
   unlock('pvp-duel', totals.pvpGames >= 1)

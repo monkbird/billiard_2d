@@ -40,22 +40,97 @@ const PEER_TYPES = new Set(['hello', 'shot', 'place-cue', 'state', 'restart', 'l
 const CLIENT_TYPES = new Set(['create-room', 'join-room', 'relay'])
 const SERVER_TYPES = new Set(['room-created', 'room-joined', 'room-full', 'room-not-found', 'peer', 'peer-left', 'room-closed', 'pong'])
 
-function parse<T>(raw: string, types: Set<string>): T | null {
+function parse(raw: string, types: Set<string>): Record<string, unknown> | null {
   try {
-    const m = JSON.parse(raw) as { type?: unknown }
-    if (typeof m !== 'object' || m === null || typeof m.type !== 'string' || !types.has(m.type)) return null
-    return m as T
+    const m = JSON.parse(raw) as unknown
+    if (typeof m !== 'object' || m === null || typeof (m as { type?: unknown }).type !== 'string' || !types.has((m as { type: string }).type)) return null
+    return m as Record<string, unknown>
   } catch {
     return null
   }
 }
 
+// 载荷校验：只校验 type 的旧实现对畸形消息（如 balls:'garbage'）原样放行，
+// 对端渲染/物理读取时一击崩溃。按类型检查必填字段与值域（对已知字段放行额外字段，便于演进）
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isStr = (v: unknown): v is string => typeof v === 'string'
+function isVec(v: unknown): v is Vec2 {
+  return !!v && typeof v === 'object' && isNum((v as Vec2).x) && isNum((v as Vec2).y)
+}
+function isBall(v: unknown): v is Ball {
+  if (!v || typeof v !== 'object') return false
+  const b = v as Record<string, unknown>
+  return isNum(b.id) && isVec(b.pos) && isVec(b.vel) && isNum(b.radius) && typeof b.inPlay === 'boolean'
+}
+function isGameState(v: unknown): v is GameState {
+  if (!v || typeof v !== 'object') return false
+  const g = v as Record<string, unknown>
+  return isStr(g.mode) && isStr(g.phase) &&
+    (g.currentPlayer === 0 || g.currentPlayer === 1) &&
+    Array.isArray(g.groups) && g.groups.length === 2 &&
+    Array.isArray(g.pocketed) && g.pocketed.every(isNum) &&
+    (g.winner === null || g.winner === 0 || g.winner === 1) &&
+    isStr(g.message) && typeof g.needsRerack === 'boolean' &&
+    Array.isArray(g.scores) && g.scores.length === 2 && g.scores.every(isNum) &&
+    isNum(g.streak)
+}
+
+function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
+  switch (m.type) {
+    case 'hello':
+      return m.role === 'host' || m.role === 'guest' ? m as PeerMsg : null
+    case 'shot':
+      return isVec(m.dir) && isNum(m.power) && (m.tip === undefined || isVec(m.tip)) ? m as PeerMsg : null
+    case 'place-cue':
+      return isVec(m.pos) ? m as PeerMsg : null
+    case 'state':
+      return Array.isArray(m.balls) && m.balls.every(isBall) && isGameState(m.gameState) ? m as PeerMsg : null
+    case 'restart':
+    case 'leave':
+      return m as PeerMsg
+  }
+  return null
+}
+
+function decodeClientInner(m: Record<string, unknown>): ClientMsg | null {
+  switch (m.type) {
+    case 'create-room':
+      return m as ClientMsg
+    case 'join-room':
+      return isStr(m.room) && (m.token === undefined || isStr(m.token)) ? m as ClientMsg : null
+    case 'relay':
+      return isStr(m.room) && !!m.payload && typeof m.payload === 'object' && decodePeerInner(m.payload as Record<string, unknown>) ? m as ClientMsg : null
+  }
+  return null
+}
+
+function decodeServerInner(m: Record<string, unknown>): ServerMsg | null {
+  switch (m.type) {
+    case 'room-created':
+      return isStr(m.room) ? m as ServerMsg : null
+    case 'room-joined':
+      return isStr(m.room) && isStr(m.token) ? m as ServerMsg : null
+    case 'peer':
+      return !!m.payload && typeof m.payload === 'object' && decodePeerInner(m.payload as Record<string, unknown>) ? m as ServerMsg : null
+    case 'room-full':
+    case 'room-not-found':
+    case 'peer-left':
+    case 'room-closed':
+    case 'pong':
+      return m as ServerMsg
+  }
+  return null
+}
+
 export function decodeClient(raw: string): ClientMsg | null {
-  return parse<ClientMsg>(raw, CLIENT_TYPES)
+  const m = parse(raw, CLIENT_TYPES)
+  return m ? decodeClientInner(m) : null
 }
 export function decodeServer(raw: string): ServerMsg | null {
-  return parse<ServerMsg>(raw, SERVER_TYPES)
+  const m = parse(raw, SERVER_TYPES)
+  return m ? decodeServerInner(m) : null
 }
 export function decodePeer(raw: string): PeerMsg | null {
-  return parse<PeerMsg>(raw, PEER_TYPES)
+  const m = parse(raw, PEER_TYPES)
+  return m ? decodePeerInner(m) : null
 }

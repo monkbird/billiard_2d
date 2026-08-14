@@ -100,6 +100,33 @@ describe('ws 服务器', () => {
     host.close(); re.close()
   })
 
+  it('guest 断线保留窗口内：无 token 的新连接被拒，原 token 可重连', async () => {
+    server = await startServer({ port: 0, roomKeepMs: 5000 })
+    const url = `ws://127.0.0.1:${server.wss.address().port}`
+    const host = await client(url)
+    const created = once(host, 'room-created')
+    send(host, { type: 'create-room' })
+    const { room } = await created
+    const guest = await client(url)
+    const joined = once(guest, 'room-joined')
+    send(guest, { type: 'join-room', room })
+    const { token } = await joined
+    const left = once(host, 'peer-left')
+    guest.close()
+    await left
+    // 陌生人无 token 抢占 → room-full（旧实现直接占位成功）
+    const thief = await client(url)
+    const full = once(thief, 'room-full')
+    send(thief, { type: 'join-room', room })
+    await full
+    // 原 token 重连成功
+    const re = await client(url)
+    const rejoined = once(re, 'room-joined')
+    send(re, { type: 'join-room', room, token })
+    await rejoined
+    host.close(); thief.close(); re.close()
+  })
+
   it('guest 超时未重连：房间销毁，host 收 room-closed', async () => {
     server = await startServer({ port: 0, roomKeepMs: 100 })
     const url = `ws://127.0.0.1:${server.wss.address().port}`

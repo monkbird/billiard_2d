@@ -4,7 +4,7 @@ import type { GameState, ShotOutcome } from './eightball'
 import type { BallGroup } from '../types'
 
 function shot(partial: Partial<ShotOutcome>): ShotOutcome {
-  return { firstContactId: 1, railContact: true, pocketedIds: [], railContactCounts: {}, ...partial }
+  return { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactCounts: {}, ...partial }
 }
 
 // 通用中间状态：solid 方为玩家 0，花色已定，进行中
@@ -14,16 +14,20 @@ function midState(): ReturnType<typeof createGame> & { phase: 'play'; groups: [B
 
 describe('开球阶段', () => {
   it('开球未碰库且未进球 → 犯规，对方自由球', () => {
-    const s = applyShot(createGame('pvp'), shot({ firstContactId: 2, railContact: false, pocketedIds: [] }))
+    const s = applyShot(createGame('pvp'), shot({ firstContactId: 2, railAfterContact: false, pocketedIds: [] }))
     expect(s.phase).toBe('free-ball')
     expect(s.currentPlayer).toBe(1)
   })
 
-  it('开球进球定花色并继续', () => {
+  it('开球进球不定花色（WPA：球台保持开放），开球方继续击球', () => {
     const s = applyShot(createGame('pvp'), shot({ firstContactId: 3, pocketedIds: [3] }))
-    expect(s.groups).toEqual(['solid', 'stripe'])
+    expect(s.groups).toEqual([null, null])
     expect(s.currentPlayer).toBe(0)
     expect(s.phase).toBe('play')
+    // 下一杆（非开球）合法进球定花色
+    const s2 = applyShot(s, shot({ firstContactId: 3, pocketedIds: [3] }))
+    expect(s2.groups).toEqual(['solid', 'stripe'])
+    expect(s2.currentPlayer).toBe(0)
   })
 
   it('犯规击球的进球不定花色（球台保持开放）', () => {
@@ -58,8 +62,22 @@ describe('进行中犯规判定', () => {
   })
 
   it('无球碰库且无进球 → 犯规', () => {
-    const s = applyShot(mid, shot({ firstContactId: 2, railContact: false, pocketedIds: [] }))
+    const s = applyShot(mid, shot({ firstContactId: 2, railAfterContact: false, pocketedIds: [] }))
     expect(s.phase).toBe('free-ball')
+  })
+
+  it('白球先碰库再轻蹭己方球（触球后无球碰库无进球）→ 犯规', () => {
+    // railContact=true（整杆白球碰过库）但 railAfterContact=false（触球之后无球碰库）：
+    // 标准规则下是真实犯规，旧实现误判合法
+    const s = applyShot(mid, shot({ firstContactId: 2, railContact: true, railAfterContact: false, pocketedIds: [] }))
+    expect(s.phase).toBe('free-ball')
+    expect(s.currentPlayer).toBe(1)
+  })
+
+  it('触球后球碰库：未进球也合法', () => {
+    const s = applyShot(mid, shot({ firstContactId: 2, railAfterContact: true, pocketedIds: [] }))
+    expect(s.phase).toBe('play')
+    expect(s.currentPlayer).toBe(1)
   })
 
   it('白球进袋 → 犯规', () => {

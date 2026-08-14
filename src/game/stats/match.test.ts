@@ -4,7 +4,7 @@ import type { GameState, ShotOutcome } from '../rules/eightball'
 import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './match'
 
 const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
-  firstContactId: 1, railContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], railContactCounts: {}, ...over
+  firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], railContactCounts: {}, ...over
 })
 
 describe('accumulateMatchStats', () => {

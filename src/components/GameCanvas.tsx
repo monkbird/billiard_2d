@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Simulation } from '../game/physics/engine'
 import { isSettled, placeCueBall, shoot, stepSimulation } from '../game/physics/engine'
 import type { TableGeom } from '../game/table'
@@ -9,7 +9,7 @@ import type { PredictionResult } from '../game/prediction/trajectory'
 import { MAX_SHOT_SPEED } from '../game/physics/constants'
 import { adjustTip, tipLabel, tipToSpin } from '../game/input/tip'
 import type { Vec2 } from '../game/physics/vec'
-import { vDist, vNorm, vSub } from '../game/physics/vec'
+import { vDist, vLen, vNorm, vSub } from '../game/physics/vec'
 import type { SoundFX } from '../game/audio/sound'
 import { buildBallTexture, buildLightTable } from '../game/render/textures'
 import type { BallTexture } from '../game/render/textures'
@@ -389,14 +389,37 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   const cueAnimRef = useRef<{ dir: Vec2; power: number; t0: number; pos: Vec2; tip: { x: number; y: number } } | null>(null)
   const shotFiredRef = useRef(false)
   const enabledRef = useRef(enabled)
-  enabledRef.current = enabled
   // cueInHand/cueConstraint 经 ref 使用：不进 effect 依赖，避免摆放状态变化导致监听器重建
   const placingRef = useRef(false)
   const placedOnceRef = useRef(false)
   const cueInHandRef = useRef(cueInHand)
-  cueInHandRef.current = cueInHand
   const cueConstraintRef = useRef(cueConstraint)
-  cueConstraintRef.current = cueConstraint
+  // 摆放失败提示（自由球摆进非法位置时短暂显示）。
+  // 文本经 noticeRef 供 loop 读取，state 仅用于触发重渲染（主 effect 依赖不含它，不重建监听器）
+  const [, setNotice] = useState<string | null>(null)
+  const noticeRef = useRef<string | null>(null)
+  const noticeTimerRef = useRef<number | null>(null)
+  // 当前 DPR（resize 时更新）：getImageData/putImageData 按设备像素寻址，画布尺寸需随 DPR 重设
+  const dprRef = useRef(window.devicePixelRatio || 1)
+
+  // props → ref 同步移入 effect：render 期写 ref 与 React 并发渲染冲突（反模式）；
+  // commit 后同步，事件监听器在 effect 内挂载、读取时机均晚于赋值，行为等价
+  useEffect(() => {
+    enabledRef.current = enabled
+    cueInHandRef.current = cueInHand
+    cueConstraintRef.current = cueConstraint
+  })
+
+  const showNotice = (text: string) => {
+    // 事件处理器内写 ref 合法（反模式仅限 render 期）；loop 同步读取
+    noticeRef.current = text
+    setNotice(text)
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeRef.current = null
+      setNotice(null)
+    }, 2500)
+  }
 
   const toGame = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
     const canvas = canvasRef.current!
@@ -440,6 +463,13 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       predRef.current = null
       return
     }
+    if (vLen(aim.dir) < 1e-9) {
+      // 零方向（point 模式点击恰在白球中心）：vNorm 得零向量，出杆即空打犯规白送回合，
+      // 拒击并清除瞄准
+      aimRef.current = null
+      predRef.current = null
+      return
+    }
     cueAnimRef.current = { dir: aim.dir, power: aim.power, t0: performance.now(), pos: { ...sim.balls[0].pos }, tip: { ...aim.tip } }
     // 中心击点传 undefined：{x:0,y:0} 会置 spin={0,0}（truthy），引擎走滑动段摩擦（常数减速度）
     // 而非无 spin 的纯滚动指数衰减，中心击球行程会显著缩短
@@ -454,19 +484,33 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const ctx = canvas.getContext('2d')
+    // willReadFrequently：每帧对每颗球 getImageData/putImageData（16 次回读），
+    // 无该选项时 canvas 走 GPU 后备存储、每次回读强制 GPU→CPU 同步，帧率不稳
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
-    const dpr = window.devicePixelRatio || 1
     const W = sim.table.bounds.w + MARGIN * 2
     const H = sim.table.bounds.h + MARGIN * 2
-    canvas.width = W * dpr
-    canvas.height = H * dpr
-    ctx.scale(dpr, dpr)
+    // DPR 只在挂载时取一次的话，浏览器缩放/跨缩放显示器拖动后渲染模糊；
+    // resize 时按最新 DPR 重设物理尺寸并复位变换（canvas 尺寸重置会清空变换）
+    const setupCanvas = () => {
+      const d = window.devicePixelRatio || 1
+      dprRef.current = d
+      canvas.width = W * d
+      canvas.height = H * d
+      ctx.setTransform(d, 0, 0, d, 0, 0)
+    }
+    setupCanvas()
+    const onResize = () => {
+      if ((window.devicePixelRatio || 1) !== dprRef.current) setupCanvas()
+    }
+    window.addEventListener('resize', onResize)
 
     // sim 变化（新开局/重摆）时重置摆放状态，break 阶段允许重新摆放
     placedOnceRef.current = false
 
     const onDown = (e: MouseEvent) => {
+      // 仅左键触发瞄准/摆放：右键/中键是系统菜单与滚轮，按下不应拾取白球（旧实现会误击球）
+      if (e.button !== 0) return
       if (sim.shotActive) return
       const p = toGame(e)
       const cue = sim.balls[0]
@@ -520,7 +564,9 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
         updateAim(p)
       }
     }
-    const onUp = () => {
+    const onUp = (e: MouseEvent) => {
+      // 仅左键结束瞄准/摆放（mouseup 的 button 是本次按下的键）
+      if (e.button !== 0) return
       if (placingRef.current) {
         placingRef.current = false
         const ok = placeCueBall(sim, sim.balls[0].pos, cueConstraintRef.current)
@@ -529,14 +575,17 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
           placedOnceRef.current = true
           onCuePlaced(sim.balls[0].pos)
         } else {
-          // 非法位置：白球保持掉袋状态，等待再次抓取
+          // 非法位置（重叠/越界/袋口/开球线后）：白球保持掉袋状态等待再次抓取，
+          // 提示玩家重摆（旧实现无任何反馈，白球"消失"）
           sim.balls[0].inPlay = false
+          showNotice('摆放位置不合法，请重新摆放')
         }
         return
       }
       if (controlMode === 'drag') fire()
     }
-    const onClick = () => {
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0) return
       if (controlMode === 'point') fire()
     }
     const onWheel = (e: WheelEvent) => {
@@ -551,9 +600,10 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       // tip 键（W/S/A/D/X）：在 point 门控之前处理，drag/point 两种操作模式都生效。
       // 仅瞄准中（aimRef 非空）调节击球点，随即刷新预测线（白球走位呈现杆法效果）。
       // 显式键集合替代 'wasd x'.includes 子串匹配——空格键（' '）落在字符串内曾被吞掉；
-      // 修饰键守卫：Ctrl/Cmd/Alt 组合键（如 Ctrl+W 关标签页、Ctrl+A 全选、Ctrl+D 收藏）不拦截
+      // 修饰键守卫：Ctrl/Cmd/Alt 组合键（如 Ctrl+W 关标签页、Ctrl+A 全选、Ctrl+D 收藏）不拦截；
+      // enabled 门控：非本端回合（AI 思考/联机等待）时热键不响应
       const k = e.key.toLowerCase()
-      if (aimRef.current && !e.ctrlKey && !e.metaKey && !e.altKey && ['w', 'a', 's', 'd', 'x'].includes(k)) {
+      if (aimRef.current && enabledRef.current && !e.ctrlKey && !e.metaKey && !e.altKey && ['w', 'a', 's', 'd', 'x'].includes(k)) {
         e.preventDefault()
         aimRef.current.tip = adjustTip(aimRef.current.tip, e.key)
         refreshPrediction()
@@ -612,6 +662,7 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
         onShotResolved({
           firstContactId: sim.firstContactId,
           railContact: sim.anyRailContact,
+          railAfterContact: sim.railAfterContact,
           pocketedIds: sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId),
           pocketedPockets,
           railContactBallIds,
@@ -621,7 +672,20 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
       for (const b of sim.balls) {
-        if (b.inPlay) drawBall(ctx, b, sim.table, dpr)
+        if (b.inPlay) drawBall(ctx, b, sim.table, dprRef.current)
+      }
+      // 摆放失败提示条（顶部居中，2.5s 自动消失）
+      if (noticeRef.current) {
+        ctx.font = '600 14px "Segoe UI", "Microsoft YaHei", sans-serif'
+        const tw = ctx.measureText(noticeRef.current).width
+        ctx.fillStyle = 'rgba(12, 14, 11, 0.8)'
+        ctx.beginPath()
+        ctx.roundRect((W - tw) / 2 - 14, 10, tw + 28, 28, 8)
+        ctx.fill()
+        ctx.fillStyle = 'rgba(255, 214, 130, 0.95)'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(noticeRef.current, W / 2, 24)
       }
       const cueBall = sim.balls[0]
       // 击球点红点：瞄准中叠加在白球纹理之上（tip 相对白球：y 沿击球方向、x 垂直）
@@ -659,12 +723,14 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     raf = requestAnimationFrame(loop)
     return () => {
       cancelAnimationFrame(raf)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('mousemove', onMove)
       canvas.removeEventListener('mousedown', onDown)
       window.removeEventListener('mouseup', onUp)
       canvas.removeEventListener('click', onClick)
       canvas.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKey)
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     }
   }, [sim, controlMode, onShotResolved, onCuePlaced, onFire, sound])
 

@@ -68,6 +68,20 @@ describe('rackBalls', () => {
     const cue = balls.find((b) => b.id === 0)!
     expect(cue.pos).toEqual(table.headSpot)
   })
+
+  it('摆球两底角一全色一花色（标准摆球）', () => {
+    // 最后一行两端（底角）：4 号行右端 10 与最后一行右端 7；
+    // 沿 y 最小/最大的两个角球（球堆向右延伸、行内沿 y 展开）
+    const sorted = balls.filter((b) => b.id !== 0)
+    const topCorner = [...sorted].sort((a, b) => a.pos.y - b.pos.y)[0]
+    const bottomCorner = [...sorted].sort((a, b) => b.pos.y - a.pos.y)[0]
+    expect(ballGroup(topCorner.id)).not.toBe(ballGroup(bottomCorner.id))
+    // 具体：角球为 6（全色）与 15（花色）同侧、11（花色）与 7（全色）同侧
+    expect(ballGroup(11)).toBe('stripe')
+    expect(ballGroup(7)).toBe('solid')
+    expect(ballGroup(6)).toBe('solid')
+    expect(ballGroup(15)).toBe('stripe')
+  })
 })
 
 describe('ballGroup', () => {

@@ -19,11 +19,13 @@ import { NetConn } from './game/net/netConn'
 import type { NetStatus } from './game/net/netConn'
 import type { PeerMsg } from './game/net/protocol'
 import type { Vec2 } from './game/physics/vec'
+import type { Simulation } from './game/physics/engine'
 
 const table = createTable()
 
-// 联机 WebSocket 地址：开发时 location.hostname 为 localhost/局域网 IP；生产部署由用户改端口
-const WS_URL = `ws://${location.hostname}:3001`
+// 联机 WebSocket 地址：开发时 location.hostname 为 localhost/局域网 IP；生产部署由用户改端口。
+// https 部署必须用 wss://，否则 WebSocket 被混合内容拦截（旧实现恒为 ws://）
+const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:3001`
 
 // AI 思考时间按难度递增：简单少想（易失误）、困难多想（走位/防守搜索量大，决策更准）
 const AI_THINK_MS: Record<Difficulty, number> = { easy: 600, medium: 900, hard: 1400 }
@@ -35,8 +37,10 @@ export default function App() {
   const [statsOpen, setStatsOpen] = useState(false)
   const [online, setOnline] = useState<{ net: NetConn; role: 'host' | 'guest'; status: NetStatus; peerLeft: boolean } | null>(null)
   const [onlineMenuOpen, setOnlineMenuOpen] = useState(false)
-  // 初始 sim 仅占位：挂载时 screen='menu' 不会渲染到画布，startGame 时会重建
-  const simRef = useRef(createSimulation(rackBalls(table), table))
+  // 初始 sim 仅占位：挂载时 screen='menu' 不会渲染到画布，startGame 时会重建。
+  // 惰性初始化：useRef 的初始值参数每次 render 都会被求值，直接传 createSimulation(...) 会白跑
+  const simRef = useRef<Simulation | null>(null)
+  if (simRef.current === null) simRef.current = createSimulation(rackBalls(table), table)
   const soundRef = useRef(new SoundFX())
   // 本局统计与落库标记：局末（game-over）时写入 localStorage 并判定成就
   const statsRef = useRef<MatchStats>(emptyMatchStats())
@@ -79,10 +83,10 @@ export default function App() {
       // host 权威：远端击球输入直接驱动本地物理
       // 守卫：本地 sim 尚有飞行中的球时拒绝注入——shoot 会清空 events，
       // 失步 guest 的击球会吞掉飞行中这杆的进袋记录、导致 host 结算缺袋
-      if (simRef.current.shotActive) return
-      shoot(simRef.current, m.dir, m.power, m.tip)
+      if (simRef.current!.shotActive) return
+      shoot(simRef.current!, m.dir, m.power, m.tip)
     } else if (m.type === 'place-cue') {
-      placeCueBall(simRef.current, m.pos, 'free')
+      placeCueBall(simRef.current!, m.pos, 'free')
       setGameState((prev) => confirmCuePlaced(prev))
     } else if (m.type === 'hello') {
       // 仅 host 处理 hello（服务器在 join 成功时只向 host 通知；guest 收到 host 的 hello 应忽略，
@@ -92,7 +96,7 @@ export default function App() {
       setOnline((o) => o && { ...o, peerLeft: false })
       // 重发权威状态恢复对局
       onlineRef.current?.net.sendPeer({
-        type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
+        type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
     } else if (m.type === 'restart') {
       resetGame()
@@ -101,7 +105,7 @@ export default function App() {
       // 显式构造同源初始 state，保证广播内容与本地重开一致
       gameStateRef.current = createGame('online')
       onlineRef.current?.net.sendPeer({
-        type: 'state', balls: simRef.current.balls, gameState: gameStateRef.current
+        type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
     } else if (m.type === 'leave') {
       // 对端退出：先停本端网络再退出，避免残留 socket/重连定时器
@@ -117,17 +121,20 @@ export default function App() {
     net.on({
       onState: (s) => {
         // host 权威状态覆盖本地
-        simRef.current.balls = s.balls.map((b) => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } }))
+        simRef.current!.balls = s.balls.map((b) => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } }))
         // 复位本地 sim 运行状态：state 到达即对局已收敛。不清 shotActive 的话，guest 乐观模拟
         // 的半程 events 会在停稳后触发虚假 onShotResolved，对已含 host 结算的 gameState 二次 applyShot
-        simRef.current.shotActive = false
-        simRef.current.events = []
+        simRef.current!.shotActive = false
+        simRef.current!.events = []
         setGameState(s.gameState)
         setOnline((o) => o && { ...o, peerLeft: false })
       },
       onPeer: (m) => handlePeerMsg(m),
       onPeerLeft: () => setOnline((o) => o && { ...o, peerLeft: true }),
       onRoomClosed: () => {
+        // 房间已销毁：停止网络连接（room-closed 后连接无意义；NetConn 内部也已 stop，
+        // 此处为 App 层双保险，避免 setOnline(null) 后残留 socket/退避定时器）
+        net.stop()
         setOnline(null)
         setScreen('menu')
       },
@@ -144,7 +151,7 @@ export default function App() {
   const onShotResolved = useCallback((outcome: ShotOutcome) => {
     // 副作用放在 updater 外：React StrictMode 下 updater 可能被执行两次，改 sim 的副作用不能进 updater
     if (outcome.pocketedIds.includes(0)) {
-      simRef.current.balls[0].inPlay = false
+      simRef.current!.balls[0].inPlay = false
     }
     const prev = gameStateRef.current
     const next = applyShot(prev, outcome)
@@ -153,7 +160,7 @@ export default function App() {
     setGameState(next)
     // host 权威：每次结算后广播权威状态（含 game-over），guest 覆盖本地乐观模拟结果
     if (onlineRef.current?.role === 'host' && onlineRef.current.net) {
-      onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current.balls, gameState: next })
+      onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current!.balls, gameState: next })
     }
   }, [])
 
@@ -200,7 +207,7 @@ export default function App() {
     if (gameState.phase === 'game-over') return
     const isAITurn = gameState.currentPlayer === 1
     if (!isAITurn) return
-    const sim = simRef.current
+    const sim = simRef.current!
     if (sim.shotActive) return
     const cue = sim.balls[0]
     // 己方 7 球清完后改为瞄准 8 号：否则目标过滤（ballGroup(b.id) === group）找不到任何球，
@@ -256,10 +263,11 @@ export default function App() {
   }
 
   const onLeave = () => {
-    // 先 stop 再 sendPeer：CONNECTING 时 sendPeer 被连接状态守卫拦截（不抛异常），
-    // leave 消息丢失可接受——本端已退出，服务器会经 close 清理房间并通知对端
-    onlineRef.current?.net.stop()
+    // 先 sendPeer 再 stop：stop 会置 stopped 并关闭 socket，sendPeer 的连接守卫会把 leave 丢弃
+    // （旧顺序下 leave 永远发不出去，对端只能干等 30s 保留窗口）。断线窗口内 leave 仍会丢，
+    // 但本端退出后服务器经 socket close 清理房间并通知对端，行为一致
     onlineRef.current?.net.sendPeer({ type: 'leave' })
+    onlineRef.current?.net.stop()
     setOnline(null)
     setScreen('menu')
   }
@@ -293,11 +301,11 @@ export default function App() {
         isHost={isHost}
       />
       <GameCanvas
-        sim={simRef.current}
+        sim={simRef.current!}
         controlMode={settings.control}
         enabled={inputEnabled}
         // 自由球（含白球在桌的非落袋犯规）与开球阶段都可摆放；否则非落袋犯规后玩家无法摆自由球
-        cueInHand={!simRef.current.balls[0].inPlay || gameState.phase === 'break' || gameState.phase === 'free-ball'}
+        cueInHand={!simRef.current!.balls[0].inPlay || gameState.phase === 'break' || gameState.phase === 'free-ball'}
         cueConstraint={gameState.phase === 'break' ? 'behind-head-string' : 'free'}
         onShotResolved={onShotResolved}
         onCuePlaced={onCuePlaced}

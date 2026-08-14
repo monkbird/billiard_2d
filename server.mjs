@@ -47,6 +47,12 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
             break
           }
           if (r.guest === ws) break // 同一连接重复 join
+          // 断线保留窗口内（guest 槽位空置但 guestToken 已签发）：只认原 token 重连，
+          // 防止 30s 窗口内任何人凭房间码抢走 guest 槽位（旧实现无 token 也能直接占位）
+          if (!r.guest && r.guestToken && msg.token !== r.guestToken) {
+            send(ws, { type: 'room-full' })
+            break
+          }
           if (msg.token && msg.token === r.guestToken) {
             r.guest = ws
             r.expiresAt = null

@@ -7,6 +7,9 @@ export type Phase = 'break' | 'play' | 'free-ball' | 'game-over'
 export interface ShotOutcome {
   firstContactId: number | null
   railContact: boolean
+  // 触球后碰库：白球首次触球之后才发生的库壁碰撞。犯规豁免（无进球时有球碰库即合法）
+  // 按标准规则用此字段而非 railContact——白球先碰库再轻蹭目标球（无触球后碰库）是真实犯规
+  railAfterContact: boolean
   pocketedIds: number[]
   // 统计扩展（applyShot 不消费，透传给对局统计层）：
   // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）；
@@ -76,18 +79,19 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
   const eightIn = pocketedOthers.includes(8)
   const eightIsLegal = myGroup !== null && countRemaining(state, me) === 0
 
-  // 犯规判定
+  // 犯规判定。"有球碰库"豁免按标准规则用触球后碰库（railAfterContact）：
+  // 白球先碰库再轻蹭目标球、之后无球碰库无进球是真实犯规，整杆任何碰库（railContact）会误判合法
   let foul = false
   if (cuePocketed) foul = true
   else if (first === null) foul = true
   else if (state.phase === 'break') {
-    if (pocketedOthers.length === 0 && !outcome.railContact) foul = true
+    if (pocketedOthers.length === 0 && !outcome.railAfterContact) foul = true
   } else {
     const legalFirst = myGroup === null
       ? first !== 8
       : (eightIsLegal ? first === 8 : ballGroup(first) === myGroup)
     if (!legalFirst) foul = true
-    else if (pocketedOthers.length === 0 && !outcome.railContact) foul = true
+    else if (pocketedOthers.length === 0 && !outcome.railAfterContact) foul = true
   }
 
   // 开球 8 号进袋
@@ -110,8 +114,9 @@ export function applyShot(state: GameState, outcome: ShotOutcome): GameState {
 
   const pocketed = [...state.pocketed, ...pocketedOthers]
   let groups: [BallGroup | null, BallGroup | null] = [...state.groups]
-  // 犯规击球的进球不定花色：犯规后球台保持开放，由对方自由球后的首个合法进球定花色
-  if (!foul && groups[me] === null && pocketedOthers.length > 0) {
+  // 犯规击球的进球不定花色：犯规后球台保持开放，由对方自由球后的首个合法进球定花色；
+  // 开球进球同样不定花色（WPA 标准：开球后球台仍开放，由首个非开球合法进球定花色）
+  if (!foul && state.phase !== 'break' && groups[me] === null && pocketedOthers.length > 0) {
     const firstPotted = pocketedOthers[0]
     if (firstPotted !== 8) {
       const g = ballGroup(firstPotted)

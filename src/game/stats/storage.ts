@@ -94,9 +94,11 @@ export function applyRecord(
 ): { data: StatsData; newAchievements: NewAchievement[] } {
   const currentWinStreak = record.winner === 0 ? data.totals.currentWinStreak + 1 : 0
   // 联机记录落库时 mode 已转 pvp（stats 层只识别 ai/pvp），onlineRole 的存在即联机标记。
-  // "本机获胜"：host 视角 winner=0，guest 视角 winner=1（onlineRole 记录本机角色）
+  // "本机获胜"：host 为玩家 0（winner=0 即本机赢），guest 为玩家 1（winner=1 即本机赢）。
+  // 旧实现 guest 视角把 winner=0（host 赢、本机输）也计为本机胜——联机每局都会错记
   const isOnline = record.onlineRole !== undefined
-  const onlineWin = isOnline && (record.winner === 0 || (record.onlineRole === 'guest' && record.winner === 1))
+  const myIdx = record.onlineRole === 'guest' ? 1 : 0
+  const onlineWin = isOnline && record.winner === myIdx
   const totals = {
     games: data.totals.games + 1,
     wins: data.totals.wins + (record.winner === 0 ? 1 : 0),
@@ -119,10 +121,20 @@ export function applyRecord(
     const def = defs.get(id)
     if (def) newAchievements.push({ id, name: def.name, icon: def.icon, unlockedAt: now })
   }
-  // 最高分：玩家 1（人类）单局分数
+  // 最高分：本机（人类玩家）单局分数——AI/pvp 人类为玩家 0，联机 guest 人类为玩家 1；
+  // winner 也按人类视角归一（0=获胜 1=落败），StatsPanel 的"获胜/落败"展示无需感知角色
+  const myScore = record.scores[myIdx]
+  const winnerView: Best['winner'] =
+    record.winner === null ? null : (record.winner === myIdx ? 0 : 1)
   const best =
-    data.best === null || record.scores[0] > data.best.score
-      ? { score: record.scores[0], date: record.date, mode: record.mode, difficulty: record.difficulty, winner: record.winner }
+    data.best === null || myScore > data.best.score
+      ? {
+          score: myScore,
+          date: record.date,
+          mode: record.mode,
+          difficulty: record.difficulty,
+          winner: winnerView
+        }
       : data.best
   const records = [record, ...data.records].slice(0, MAX_RECORDS)
   return { data: { records, achievements, best, totals }, newAchievements }

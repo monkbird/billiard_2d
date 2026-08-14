@@ -58,6 +58,23 @@ describe('applyRecord', () => {
     expect(r3.data.best?.date).toBe('2026-08-14 11:00')
   })
 
+  it('联机最高分按本机视角：guest 记录自己的分数（scores[1]）且 winner 归一', () => {
+    // guest 本机赢：本机分 scores[1]=600 > host 分 scores[0]=100；winner 归一为 0（本机获胜）
+    let { data } = applyRecord(emptyStats(), record({ mode: 'pvp', difficulty: null, scores: [100, 600], winner: 1, onlineRole: 'guest' }))
+    expect(data.best?.score).toBe(600)
+    expect(data.best?.winner).toBe(0)
+    // guest 本机输：winner=0 归一为 1（本机落败）；最高分仍取本机分（scores[1]）
+    const r2 = applyRecord(data, record({ mode: 'pvp', difficulty: null, scores: [800, 300], winner: 0, onlineRole: 'guest' }))
+    expect(r2.data.best?.score).toBe(600) // 300 < 600 不更新
+    const r3 = applyRecord(data, record({ mode: 'pvp', difficulty: null, scores: [100, 700], winner: 0, onlineRole: 'guest' }))
+    expect(r3.data.best?.score).toBe(700)
+    expect(r3.data.best?.winner).toBe(1)
+    // host 视角不受影响：取 scores[0]
+    const r4 = applyRecord(emptyStats(), record({ mode: 'pvp', difficulty: null, scores: [400, 900], winner: 1, onlineRole: 'host' }))
+    expect(r4.data.best?.score).toBe(400)
+    expect(r4.data.best?.winner).toBe(1)
+  })
+
   it('连胜累计：连续获胜 current/best 同步增长', () => {
     let { data } = applyRecord(emptyStats(), record({ winner: 0 }))
     expect(data.totals.currentWinStreak).toBe(1)
@@ -97,11 +114,15 @@ describe('applyRecord', () => {
     r = applyRecord(r.data, record({ mode: 'pvp', difficulty: null, winner: 1, onlineRole: 'host' }))
     expect(r.data.totals.onlineGames).toBe(2)
     expect(r.data.totals.onlineWins).toBe(1)
+    // 联机 guest 视角 host 赢（winner=0）：本机输，onlineWins 不得错记（旧实现误判为本机胜）
+    r = applyRecord(r.data, record({ mode: 'pvp', difficulty: null, winner: 0, onlineRole: 'guest' }))
+    expect(r.data.totals.onlineGames).toBe(3)
+    expect(r.data.totals.onlineWins).toBe(1)
     // 普通 ai 局不计 pvp/online
     r = applyRecord(r.data, record({}))
     expect(r.data.totals.pvpGames).toBe(1)
-    expect(r.data.totals.onlineGames).toBe(2)
-    expect(r.data.totals.totalPots).toBe(30) // 5 局 × 每局 6 球
+    expect(r.data.totals.onlineGames).toBe(3) // 前面含 guest 输局的联机局
+    expect(r.data.totals.totalPots).toBe(36) // 6 局 × 每局 6 球
   })
 
   it('记录上限 200 条', () => {

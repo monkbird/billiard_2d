@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSimulation, isSettled, placeCueBall, shoot, stepSimulation } from './engine'
 import { createTable } from '../table'
-import { BALL_RADIUS, TABLE_H, TABLE_W } from './constants'
+import { BALL_RADIUS, MAX_SHOT_SPEED, TABLE_H, TABLE_W } from './constants'
 import { vDist } from './vec'
 import type { Ball } from '../types'
 
@@ -47,6 +47,23 @@ describe('库壁碰撞', () => {
     const b = sim.balls[0]
     expect(b.vel.x).toBeLessThan(-70)          // -100 * 0.82 ≈ -82
     expect(b.pos.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 0.01)
+    expect(sim.anyRailContact).toBe(true)
+  })
+
+  it('railAfterContact：白球触球之前碰库不置位，触球之后碰库置位', () => {
+    // 白球 (300,20) 高速上冲碰顶库壁（firstContactId 仍为 null，不置位）→ 反弹向下撞 1 号
+    // (300,150) → 1 号带着动量滚到底库壁碰库 → 置位
+    const sim = createSimulation([ball(0, 300, 20, 0, -2000), ball(1, 300, 150)], table)
+    let stepped = 0
+    for (; stepped < 200 && sim.firstContactId === null && !sim.railAfterContact; stepped++) {
+      stepSimulation(sim, 1 / 60)
+    }
+    expect(sim.firstContactId).toBe(1)
+    // 白球先碰库（首碰发生在触球前）不得置位
+    expect(sim.railAfterContact).toBe(false)
+    // 继续推进：1 号被撞向底库壁，触球后的碰库置位
+    for (; stepped < 2000 && !sim.railAfterContact; stepped++) stepSimulation(sim, 1 / 60)
+    expect(sim.railAfterContact).toBe(true)
     expect(sim.anyRailContact).toBe(true)
   })
 })
@@ -119,7 +136,8 @@ describe('袋口', () => {
 describe('位置钳制', () => {
   it('角袋走廊上方的球被钳制在界内且不被误捕获', () => {
     // 球 (30,20) 高速上冲：位于左库壁端点(x=46)与左上角袋捕获圆(-16,-16, r=44 含球半径)之间的缝隙走廊，
-    // 钳制后停在 (30,14)（距捕获圆心 sqrt(46²+30²)=54.9 > 44，未被捕获），不得逃出桌面
+    // 钳制后停在 (30,14)（距捕获圆心 sqrt(46²+30²)=54.9 > 44，未被捕获），不得逃出桌面。
+    // 垂直上冲（vx=0）不触发角袋开口补丁（需同时朝角移动）
     const sim = createSimulation([ball(1, 30, 20, 0, -300)], table)
     runUntilSettled(sim)
     const b = sim.balls[0]
@@ -128,6 +146,24 @@ describe('位置钳制', () => {
     expect(b.pos.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 1e-6)
     expect(b.pos.y).toBeGreaterThanOrEqual(BALL_RADIUS - 1e-6)
     expect(b.pos.y).toBeLessThanOrEqual(TABLE_H - BALL_RADIUS + 1e-6)
+  })
+
+  it('角袋开口盲区：慢速斜向滚入的球不再悬浮在袋口尖（进袋）', () => {
+    // 旧实现：球 (30,20) 以 (-60,-5) 滚入左上角开口区，钳制停在 (13,20)——
+    // 距捕获圆心 sqrt(29²+36²)=46.2 > 43，卡在袋口尖悬浮不进袋。
+    // 补丁：开口区内同时朝角移动的球视为进袋
+    const sim = createSimulation([ball(1, 30, 20, -60, -5)], table)
+    runUntilSettled(sim)
+    expect(sim.balls[0].inPlay).toBe(false)
+    expect(sim.events.some((e) => e.type === 'pocket' && e.ballId === 1)).toBe(true)
+  })
+
+  it('开口区内但沿库壁方向移动的球不被误捕获（贴壁滚动交给捕获圆）', () => {
+    // (30,60) 垂直下滑（vx=0）：在开口区下方沿左库壁滚动，不朝角 → 不触发补丁；
+    // 滚离角落，应保持 inPlay
+    const sim = createSimulation([ball(1, 30, 60, 0, 80)], table)
+    runUntilSettled(sim)
+    expect(sim.balls[0].inPlay).toBe(true)
   })
 })
 
@@ -171,6 +207,25 @@ describe('shoot 击球点与自旋', () => {
     const cue = sim.balls[0]
     expect(cue.spin).toBeUndefined()
     expect(cue.vel.x).toBeCloseTo(1200, 0)
+  })
+
+  it('中心击点 {x:0,y:0} 归一化为无 tip（本地/联机/预测三侧同公式）', () => {
+    // 旧实现 {x:0,y:0} 会置 spin={0,0} 走滑动段常数摩擦，中心击球行程显著缩短；
+    // 联机 host 重放 guest 的 {x:0,y:0} 时与本地特判传 undefined 分叉——归一化后等价
+    const a = createSimulation([ball(0, 100, 100)], table)
+    const b = createSimulation([ball(0, 100, 100)], table)
+    shoot(a, { x: 1, y: 0 }, 0.5, { x: 0, y: 0 })
+    shoot(b, { x: 1, y: 0 }, 0.5)
+    expect(a.balls[0].spin).toBeUndefined()
+    expect(a.balls[0].vel).toEqual(b.balls[0].vel)
+  })
+
+  it('power 越界被夹紧到 [0,1]（网络层 guest 输入不可信）', () => {
+    const sim = createSimulation([ball(0, 100, 100)], table)
+    shoot(sim, { x: 1, y: 0 }, 100)
+    expect(sim.balls[0].vel.x).toBeCloseTo(MAX_SHOT_SPEED, 0)
+    shoot(sim, { x: 1, y: 0 }, -5)
+    expect(sim.balls[0].vel.x).toBe(0)
   })
 
   it('越界 tip 被夹紧：不反向出杆、自旋按上限计', () => {

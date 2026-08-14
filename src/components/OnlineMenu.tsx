@@ -6,8 +6,9 @@ export default function OnlineMenu({ onClose, onHost, onJoin }: {
   onJoin: (room: string, wsUrl: string) => void
 }) {
   const [room, setRoom] = useState('')
-  // 服务器地址默认指向当前域名（本机即主机时可直接用）；客机需改为主机的局域网 IP
-  const [wsUrl, setWsUrl] = useState(() => `ws://${location.hostname}:3001`)
+  // 服务器地址默认指向当前域名（本机即主机时可直接用）；客机需改为主机的局域网 IP。
+  // https 部署用 wss://，否则 WebSocket 被混合内容拦截
+  const [wsUrl, setWsUrl] = useState(() => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:3001`)
   return (
     <div className="stats-overlay" onClick={onClose}>
       <div className="stats-panel" onClick={(e) => e.stopPropagation()}>

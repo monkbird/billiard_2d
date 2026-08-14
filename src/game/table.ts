@@ -15,7 +15,7 @@ export interface TableGeom {
   headString: number
 }
 
-const CORNER_JAW = 46   // 角袋库壁开口（沿库壁从角点算起）
+export const CORNER_JAW = 46   // 角袋库壁开口（沿库壁从角点算起）
 const SIDE_JAW = 36     // 中袋库壁开口
 const POCKET_OFFSET = 16 // 角袋心外扩量
 
@@ -52,12 +52,13 @@ export function createTable(): TableGeom {
   }
 }
 
+// 标准摆球：1 号顶点、8 号第三排居中、两底角一全色一花色（原排列两底角 11/15 同为花色球）
 const RACK_ORDER: number[][] = [
   [1],
   [2, 3],
   [4, 8, 5],
-  [6, 7, 9, 10],
-  [11, 12, 13, 14, 15]
+  [6, 15, 9, 10],
+  [11, 12, 13, 14, 7]
 ]
 
 export function rackBalls(table: TableGeom): Ball[] {

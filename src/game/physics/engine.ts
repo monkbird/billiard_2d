@@ -8,6 +8,7 @@ import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, 
 import { tipToSpin } from '../input/tip'
 import type { Vec2 } from './vec'
 import type { Ball } from '../types'
+import { CORNER_JAW } from '../table'
 import type { Rail, TableGeom } from '../table'
 
 export interface PhysicsEvent {
@@ -24,6 +25,10 @@ export interface Simulation {
   events: PhysicsEvent[]
   firstContactId: number | null
   anyRailContact: boolean
+  // 触球后碰库：白球首次触球（firstContactId 置位）之后才发生的库壁碰撞。
+  // 规则层"有球碰库"犯规豁免必须用此标志——白球先碰库再轻蹭目标球（无进球无触球后碰库）
+  // 是真实犯规，anyRailContact（整杆任何碰库）会误判合法
+  railAfterContact: boolean
   shotActive: boolean
 }
 
@@ -34,6 +39,7 @@ export function createSimulation(balls: Ball[], table: TableGeom): Simulation {
     events: [],
     firstContactId: null,
     anyRailContact: false,
+    railAfterContact: false,
     shotActive: true
   }
 }
@@ -41,15 +47,20 @@ export function createSimulation(balls: Ball[], table: TableGeom): Simulation {
 export function shoot(sim: Simulation, dir: Vec2, power: number, tip?: { x: number; y: number }): void {
   const cue = sim.balls[0]
   const d = vNorm(dir)
-  // 击球点偏移 → 初始自旋 + 减损 v0：tipToSpin 与预测（predictShot）共用，保证两侧同公式。
-  // 无 tip 时 spin=undefined、v0 不减损（行为与现状一致）；{x:0,y:0} 显式传入仍置 spin={0,0}
-  // （引擎走滑动段摩擦而非无 spin 的纯滚动指数衰减，GameCanvas 击球时对中心击点传 undefined）
-  const { spin, v0: v0Reduced } = tipToSpin(tip, power * MAX_SHOT_SPEED)
+  // power 夹紧到 [0,1]：网络层 guest 输入不可信（异常 power 使初速穿透所有碰撞检测），
+  // 本地/AI 调用本就合法，clamp 幂等
+  const p = vClamp(power, 0, 1)
+  // 中心击点归一化为无 tip：{x:0,y:0} 会置 spin={0,0}（truthy），引擎走滑动段常数摩擦，
+  // 中心击球行程显著缩短且与无 tip 的纯滚动指数衰减不同——本地击球、联机 host 重放与
+  // 预测线（refreshPrediction 同样特判）必须同公式，归一化一处修复所有调用方
+  const spinTip = tip && (tip.x !== 0 || tip.y !== 0) ? tip : undefined
+  const { spin, v0: v0Reduced } = tipToSpin(spinTip, p * MAX_SHOT_SPEED)
   cue.vel = vScale(d, v0Reduced)
   cue.spin = spin
   sim.events = []
   sim.firstContactId = null
   sim.anyRailContact = false
+  sim.railAfterContact = false
   sim.shotActive = true
 }
 
@@ -167,6 +178,9 @@ function substep(sim: Simulation, h: number): void {
         }
         sim.anyRailContact = true
         sim.events.push({ type: 'rail', ballId: b.id })
+        // 触球后碰库标记：库壁碰撞发生在球-球碰撞之后（同子步内白球触球先行判定），
+        // firstContactId 非空即白球已接触目标球——其后任何球碰库才算"有球碰库"犯规豁免
+        if (sim.firstContactId !== null) sim.railAfterContact = true
       }
     }
   }
@@ -181,6 +195,27 @@ function substep(sim: Simulation, h: number): void {
         b.vel = { x: 0, y: 0 }
         sim.events.push({ type: 'pocket', ballId: b.id, pocketIndex: i })
         break
+      }
+      // 角袋开口盲区补丁：捕获圆在界内只延伸一条窄带（如左上角仅 y<15.7），慢速斜向滚入、
+      // 停点落在开口区其余部分的球（如 (13,20)）会被位置钳制卡在袋口尖悬浮。
+      // 开口区（两侧库壁开口以内）内同时朝角移动的球视为进袋——与真实"滚进袋口"一致；
+      // 垂直上冲贴壁球（vx=0）不触发，保持"角袋走廊防逃逸"既有行为
+      const isCorner = p.pos.x < 0 || p.pos.x > table.bounds.w || p.pos.y < 0 || p.pos.y > table.bounds.h
+      if (isCorner) {
+        const sx = p.pos.x < table.bounds.w / 2 ? -1 : 1
+        const sy = p.pos.y < table.bounds.h / 2 ? -1 : 1
+        const cornerX = sx < 0 ? table.bounds.x : table.bounds.x + table.bounds.w
+        const cornerY = sy < 0 ? table.bounds.y : table.bounds.y + table.bounds.h
+        // 开口区：球心在库壁开口以内（如左上角 x∈[0,46] 且 y∈[0,46]）
+        const inJaw =
+          (b.pos.x - cornerX) * sx <= 0 && Math.abs(b.pos.x - cornerX) <= CORNER_JAW &&
+          (b.pos.y - cornerY) * sy <= 0 && Math.abs(b.pos.y - cornerY) <= CORNER_JAW
+        if (inJaw && b.vel.x * sx > 0 && b.vel.y * sy > 0) {
+          b.inPlay = false
+          b.vel = { x: 0, y: 0 }
+          sim.events.push({ type: 'pocket', ballId: b.id, pocketIndex: i })
+          break
+        }
       }
     }
   }

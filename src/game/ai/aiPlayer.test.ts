@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseAIShot, chooseBreakShot, findPotCandidates, findSafetyShots, mirrorPoint, nextShotBonus, predictCueStop, requiredPower, simulatePotShot } from './aiPlayer'
+import { bankRequiredPower, chooseAIShot, chooseBreakShot, findPotCandidates, findSafetyShots, mirrorPoint, nextShotBonus, predictCueStop, requiredPower, simulatePotShot } from './aiPlayer'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
 import { createTable, rackBalls } from '../table'
 import { BALL_RADIUS } from '../physics/constants'
@@ -237,5 +237,18 @@ describe('requiredPower', () => {
     expect(p3).toBeGreaterThan(p1)
     expect(p4).toBeGreaterThan(p1)
     expect(requiredPower(0, 0, 0)).toBeGreaterThanOrEqual(0.12)
+  })
+})
+
+describe('bankRequiredPower 翻袋力度', () => {
+  it('按碰库次数补偿库壁损耗：两库显著大于一库（旧实现两库=一库公式，系统性偏轻）', () => {
+    const p1 = bankRequiredPower(50, 200, 0, 1)
+    const p2 = bankRequiredPower(50, 200, 0, 2)
+    // 目标球每碰一次库 ×0.82：两库需补 1/0.82² ≈ 1.487 倍。
+    // vObj 部分精确放大 1/0.82，白球行程损耗项（K·aimLen）不随库数变化，故整体略低于该比例
+    expect(p2).toBeGreaterThan(p1 * 1.15)
+    expect(p2).toBeLessThan(p1 / 0.82)
+    // 默认 bankCount=1 与显式一库一致（既有调用兼容）
+    expect(bankRequiredPower(50, 200, 0)).toBe(p1)
   })
 })

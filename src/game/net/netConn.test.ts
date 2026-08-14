@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { NetConn } from './netConn'
 import type { SocketLike } from './netConn'
+import type { Ball } from '../types'
+import type { GameState } from '../rules/eightball'
+
+const ball = (id: number, x: number, y: number): Ball => ({ id, pos: { x, y }, vel: { x: 0, y: 0 }, radius: 13, inPlay: true })
+const gs: GameState = { mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0 }
 
 class FakeSocket implements SocketLike {
   sent: string[] = []
@@ -57,7 +62,7 @@ describe('NetConn', () => {
     const peers: unknown[] = []
     conn.on({ onState: (s) => states.push(s), onPeer: (m) => peers.push(m) })
     socket.open()
-    socket.recv(JSON.stringify({ type: 'peer', payload: { type: 'state', balls: [], gameState: null } }))
+    socket.recv(JSON.stringify({ type: 'peer', payload: { type: 'state', balls: [ball(0, 1, 2)], gameState: gs } }))
     socket.recv(JSON.stringify({ type: 'peer', payload: { type: 'restart' } }))
     expect(states).toHaveLength(1)
     expect(peers).toHaveLength(1)
@@ -74,21 +79,55 @@ describe('NetConn', () => {
     expect(got).toEqual(['left', 'closed'])
   })
 
-  it('断线自动重连：退避重试，重连后重新 join', () => {
+  it('断线自动重连：退避重试，重连后重新 join 并回传 token', () => {
     const sockets: FakeSocket[] = []
     make({ createSocket: () => { const s = new FakeSocket(); sockets.push(s); return s } })
     sockets[0].open()
+    // 首次 join 拿到的 token 保存在客户端，重连时必须回传（服务端只认原 token 取回槽位）
+    sockets[0].recv(JSON.stringify({ type: 'room-joined', room: 'ABCD', token: 'tok-1' }))
     sockets[0].close() // 触发重连
-    // 等待退避后第二个 socket 打开
     return new Promise<void>((resolve) => {
       setTimeout(() => {
         expect(sockets.length).toBeGreaterThan(1)
         sockets[1].open()
         const join = JSON.parse(sockets[1].sent[0])
         expect(join.type).toBe('join-room')
+        expect(join.token).toBe('tok-1')
         resolve()
       }, 30)
     })
+  })
+
+  it('非法 URL 不抛异常：置 error 状态且不创建 socket', () => {
+    // 不用 make（其 start 会先触发一次 error，onStatus 监听注册在 start 之后收不到）
+    const conn = new NetConn({ url: 'abc', role: 'guest', room: 'ABCD', createSocket: () => { throw new Error('不应被调用') } })
+    const statuses: string[] = []
+    conn.on({ onStatus: (s) => statuses.push(s) })
+    expect(() => conn.start()).not.toThrow()
+    expect(statuses).toContain('error')
+  })
+
+  it('room-closed 后停止连接（socket 关闭、不再重连）', () => {
+    const { socket } = make()
+    socket.open()
+    socket.recv(JSON.stringify({ type: 'room-closed' }))
+    expect(socket.closed).toBe(true)
+    // stop 置位后 onclose 不再触发重连
+    socket.close()
+    return new Promise<void>((resolve) => {
+      setTimeout(() => { expect(socket.sent.length).toBeLessThanOrEqual(2); resolve() }, 30)
+    })
+  })
+
+  it('room-closed 分发给 onRoomClosed 且状态置 closed', () => {
+    const { socket, conn } = make()
+    const got: string[] = []
+    const statuses: string[] = []
+    conn.on({ onRoomClosed: () => got.push('closed'), onStatus: (s) => statuses.push(s) })
+    socket.open()
+    socket.recv(JSON.stringify({ type: 'room-closed' }))
+    expect(got).toEqual(['closed'])
+    expect(statuses).toContain('closed')
   })
 
   it('stop 后不再重连', () => {

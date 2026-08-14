@@ -53,4 +53,23 @@ describe('协议编解码', () => {
     expect(decodeClient('{"type":"create-room"}')).toEqual({ type: 'create-room' })
     expect(decodeClient('{"type":"nope"}')).toBeNull()
   })
+
+  it('畸形载荷被拒绝（只校验 type 会放行导致对端崩溃）', () => {
+    // 畸形消息直接 JSON 字符串构造（绕开 TS 类型，模拟网络任意输入）
+    // state：balls 非数组 / gameState 残缺 —— 旧实现对端渲染/物理读取时一击崩溃
+    expect(decodePeer('{"type":"state","balls":"garbage","gameState":{}}')).toBeNull()
+    expect(decodePeer('{"type":"state","balls":[],"gameState":null}')).toBeNull()
+    expect(decodePeer('{"type":"state","balls":[{"id":"x","pos":null}],"gameState":{}}')).toBeNull()
+    // shot：dir/power 缺失或非数字
+    expect(decodePeer('{"type":"shot","power":0.5}')).toBeNull()
+    expect(decodePeer('{"type":"shot","dir":{"x":1,"y":0},"power":"fast"}')).toBeNull()
+    // hello：role 非法
+    expect(decodePeer('{"type":"hello","role":"hacker"}')).toBeNull()
+    // server 层：room-joined 缺 token、peer 载荷畸形
+    expect(decodeServer('{"type":"room-joined","room":"ABCD"}')).toBeNull()
+    expect(decodeServer('{"type":"peer","payload":{"type":"state","balls":[],"gameState":null}}')).toBeNull()
+    // client 层：join-room 缺 room、relay 载荷畸形
+    expect(decodeClient('{"type":"join-room"}')).toBeNull()
+    expect(decodeClient('{"type":"relay","room":"ABCD","payload":{"type":"bogus"}}')).toBeNull()
+  })
 })
