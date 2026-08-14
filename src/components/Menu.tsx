@@ -1,12 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Difficulty } from '../game/ai/aiPlayer'
+import { loadSettings, saveSettings } from '../game/settings'
+import type { Settings } from '../game/settings'
 
-export interface Settings {
-  mode: 'pvp' | 'ai' | 'online'
-  difficulty: Difficulty
-  control: 'drag' | 'point'
-  sound: boolean
-}
+export type { Settings } from '../game/settings'
 
 const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等', hard: '困难' }
 
@@ -15,10 +12,15 @@ export default function Menu({ onStart, onStats, onOnline }: {
   onStats: () => void
   onOnline: () => void
 }) {
-  const [mode, setMode] = useState<'pvp' | 'ai'>('ai')
-  const [difficulty, setDifficulty] = useState<Difficulty>('medium')
-  const [control, setControl] = useState<'drag' | 'point'>('drag')
-  const [sound, setSound] = useState(true)
+  // 初始值从上次保存的选择恢复；任一变化即写回，下次打开记住
+  const [initial] = useState(loadSettings)
+  const [mode, setMode] = useState<'pvp' | 'ai'>(initial.mode === 'online' ? 'ai' : initial.mode)
+  const [difficulty, setDifficulty] = useState<Difficulty>(initial.difficulty)
+  const [control, setControl] = useState<'drag' | 'point'>(initial.control)
+  const [sound, setSound] = useState(initial.sound)
+  useEffect(() => {
+    saveSettings({ mode, difficulty, control, sound })
+  }, [mode, difficulty, control, sound])
 
   return (
     <div className="menu">
