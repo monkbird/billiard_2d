@@ -260,21 +260,26 @@ export default function App() {
     if (matchId !== matchIdRef.current) return
     const sim = simRef.current! // 挂载首帧即初始化，重摆触发时恒非空
     if (gameState.rule === 'straight') {
-      // 14 颗摆回三角（顶点空），破坏球留原位；白球/破坏球占三角区 → placeBall 位移
+      // Ruling R11：先移走三角区内的白球再放置 14 颗——旧顺序下与白球重叠的摆位
+      // placeBall 重叠拒绝，约 5 颗球留在台外；破坏球占某摆位（重叠拒绝）时该球
+      // 重试摆到空顶点位（footSpot，apex 恒空置），保证 15 颗全部在台
+      const cue = sim.balls[0]
+      if (Math.abs(cue.pos.x - table.footSpot.x) < 70 && Math.abs(cue.pos.y - table.footSpot.y) < 50) {
+        placeCueBall(sim, { ...table.headSpot }, 'behind-head-string')
+      }
       const layout = rerackLayout(table)
       const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter((id) => id !== gameState.breakBallId)
-      ids.forEach((id, i) => { if (sim.balls[id]) placeBall(sim, id, layout[i]) })
+      ids.forEach((id, i) => {
+        if (sim.balls[id] && !placeBall(sim, id, layout[i])) {
+          placeBall(sim, id, { ...table.footSpot })
+        }
+      })
       // 双进清台特例：破坏球已进袋（breakBallId 不在台上）→ 复位 footSpot（被白球占 → headSpot）
       const bId = gameState.breakBallId
       if (bId !== null && !sim.balls[bId].inPlay) {
         if (!placeBall(sim, bId, table.footSpot)) {
           placeBall(sim, bId, { ...table.headSpot })
         }
-      }
-      // 白球在三角区判定：三角包围盒（以 footSpot 为中心 ±70×50）内 → placeCueBall 开球线后
-      const cue = sim.balls[0]
-      if (Math.abs(cue.pos.x - table.footSpot.x) < 70 && Math.abs(cue.pos.y - table.footSpot.y) < 50) {
-        placeCueBall(sim, { ...table.headSpot }, 'behind-head-string')
       }
     } else {
       // 八球/十球开球重摆：整局重建（对局内 rule 恒为已登记，isRegisteredRule 兼作类型守卫）
