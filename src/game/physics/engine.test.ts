@@ -152,3 +152,24 @@ describe('shoot 与摆放', () => {
     expect(sim.balls[0].inPlay).toBe(true)
   })
 })
+
+describe('shoot 击球点与自旋', () => {
+  it('带 tip 击球：初始化自旋且速度损失', () => {
+    const sim = createSimulation([ball(0, 100, 100)], table)
+    shoot(sim, { x: 1, y: 0 }, 0.5, { x: 0.3, y: -0.5 })
+    const cue = sim.balls[0]
+    expect(cue.spin).toBeDefined()
+    expect(cue.spin!.z).toBeGreaterThan(0)  // 右塞
+    expect(cue.spin!.f).toBeLessThan(0)     // 低杆
+    // 速度损失：|tip|² = 0.34 → v0' = 1200·(1-0.15·0.34) ≈ 1138.8
+    expect(cue.vel.x).toBeCloseTo(1200 * (1 - 0.15 * (0.3 * 0.3 + 0.5 * 0.5)), 1)
+  })
+
+  it('无 tip 击球：无自旋、无速度损失（行为与现状一致）', () => {
+    const sim = createSimulation([ball(0, 100, 100)], table)
+    shoot(sim, { x: 1, y: 0 }, 0.5)
+    const cue = sim.balls[0]
+    expect(cue.spin).toBeUndefined()
+    expect(cue.vel.x).toBeCloseTo(1200, 0)
+  })
+})
