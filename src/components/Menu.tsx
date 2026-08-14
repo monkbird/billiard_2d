@@ -2,10 +2,21 @@ import { useEffect, useState } from 'react'
 import type { Difficulty } from '../game/ai/aiPlayer'
 import { loadSettings, saveSettings } from '../game/settings'
 import type { Settings } from '../game/settings'
+import { isRegisteredRule } from '../game/rules'
+import type { Rule } from '../game/rules/types'
 
 export type { Settings } from '../game/settings'
 
 const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等', hard: '困难' }
+
+const RULES_LABEL: Record<Rule, string> = {
+  eightball: '黑八',
+  nineball: '九球',
+  tenball: '十球',
+  snooker: '斯诺克',
+  straight: '14.1',
+  onepocket: '一袋球'
+}
 
 export default function Menu({ onStart, onStats, onOnline }: {
   onStart: (s: Settings) => void
@@ -18,9 +29,10 @@ export default function Menu({ onStart, onStats, onOnline }: {
   const [difficulty, setDifficulty] = useState<Difficulty>(initial.difficulty)
   const [control, setControl] = useState<'drag' | 'point'>(initial.control)
   const [sound, setSound] = useState(initial.sound)
+  const [rule, setRule] = useState<Rule>(initial.rule)
   useEffect(() => {
-    saveSettings({ mode, difficulty, control, sound })
-  }, [mode, difficulty, control, sound])
+    saveSettings({ mode, difficulty, control, sound, rule })
+  }, [mode, difficulty, control, sound, rule])
 
   return (
     <div className="menu">
@@ -32,6 +44,25 @@ export default function Menu({ onStart, onStats, onOnline }: {
         <div className="menu-row">
           <button className={mode === 'pvp' ? 'active' : ''} onClick={() => setMode('pvp')}>双人对战</button>
           <button className={mode === 'ai' ? 'active' : ''} onClick={() => setMode('ai')}>对战 AI</button>
+        </div>
+      </div>
+      <div className="menu-group">
+        <label>玩法</label>
+        <div className="menu-row">
+          {/* 未登记玩法（Object.keys(RULES) 动态判定）禁用 + 开发中标注；规则登记后自动可点 */}
+          {(Object.keys(RULES_LABEL) as Rule[]).map((r) => {
+            const registered = isRegisteredRule(r)
+            return (
+              <button
+                key={r}
+                className={rule === r ? 'active' : ''}
+                disabled={!registered}
+                onClick={() => setRule(r)}
+              >
+                {RULES_LABEL[r]}{!registered && ' 开发中'}
+              </button>
+            )
+          })}
         </div>
       </div>
       {mode === 'ai' && (
@@ -58,7 +89,7 @@ export default function Menu({ onStart, onStats, onOnline }: {
           <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} /> 音效
         </label>
       </div>
-      <button className="start-btn" onClick={() => onStart({ mode, difficulty, control, sound })}>开始游戏</button>
+      <button className="start-btn" onClick={() => onStart({ mode, difficulty, control, sound, rule })}>开始游戏</button>
       <div className="menu-stats-row">
         <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
         <button className="stats-btn" onClick={onOnline}>局域网联机</button>

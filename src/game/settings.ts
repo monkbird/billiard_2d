@@ -1,19 +1,22 @@
 // 菜单设置持久化：localStorage 读写（容错解析），记住玩家上次的选择。
 // 与 stats/storage.ts 同款容错模式——任何失败回退默认
 import type { Difficulty } from './ai/aiPlayer'
+import type { Rule } from './rules/types'
 
 export interface Settings {
   mode: 'pvp' | 'ai' | 'online'
   difficulty: Difficulty
   control: 'drag' | 'point'
   sound: boolean
+  rule: Rule
 }
 
-export const DEFAULT_SETTINGS: Settings = { mode: 'ai', difficulty: 'medium', control: 'drag', sound: true }
+export const DEFAULT_SETTINGS: Settings = { mode: 'ai', difficulty: 'medium', control: 'drag', sound: true, rule: 'eightball' }
 
 const KEY = 'billiard2d.settings.v1'
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard']
+const ALL_RULES: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
 
 export function loadSettings(): Settings {
   try {
@@ -24,7 +27,9 @@ export function loadSettings(): Settings {
       mode: p.mode === 'pvp' || p.mode === 'ai' || p.mode === 'online' ? p.mode : DEFAULT_SETTINGS.mode,
       difficulty: DIFFS.includes(p.difficulty as Difficulty) ? (p.difficulty as Difficulty) : DEFAULT_SETTINGS.difficulty,
       control: p.control === 'drag' || p.control === 'point' ? p.control : DEFAULT_SETTINGS.control,
-      sound: typeof p.sound === 'boolean' ? p.sound : DEFAULT_SETTINGS.sound
+      sound: typeof p.sound === 'boolean' ? p.sound : DEFAULT_SETTINGS.sound,
+      // 旧存档无 rule 字段（undefined 不在 ALL_RULES 内）→ 回退 eightball
+      rule: ALL_RULES.includes(p.rule as Rule) ? (p.rule as Rule) : DEFAULT_SETTINGS.rule
     }
   } catch {
     return DEFAULT_SETTINGS

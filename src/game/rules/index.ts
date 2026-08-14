@@ -1,14 +1,14 @@
 // 规则注册表：各玩法 RuleModule 的中央入口，上层组件统一经 RULES 分发，
 // 不再直接引用具体规则模块（阶段 0 仅登记 eightball）。
 // 全局蓝图出处：docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
-import type { GameState, RuleModule } from './types'
+import type { GameState, Rule, RuleModule } from './types'
 import * as eightball from './eightball'
 
 // 已落地实现的规则集合（阶段 0 仅八球；后续规则实现后逐项加入）。
 // 用该子集做映射类型而非 Record<Rule, ...>：Record 要求六种规则全部登记，
 // 阶段 0 无法满足；子集映射同时保证索引 RULES[state.rule] 返回该规则专属状态
 // （无需强转即可拿到 EightBallState 等具体形状）
-type RegisteredRule = 'eightball'
+export type RegisteredRule = 'eightball'
 
 export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rule: R }>> } = {
   eightball: {
@@ -21,4 +21,11 @@ export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rul
     placeCueConstraint: eightball.placeCueConstraint
   }
 }
+
+// 类型桥接：全 6 联合 Rule 索引窄注册表 RegisteredRule 前的守卫。
+// 未登记（如九球等后续任务才实现的玩法）返回 false，调用方回退/禁用，无需 as 强转
+export function isRegisteredRule(rule: Rule): rule is RegisteredRule {
+  return Object.prototype.hasOwnProperty.call(RULES, rule)
+}
+
 export type { GameState, Rule, RuleModule } from './types'
