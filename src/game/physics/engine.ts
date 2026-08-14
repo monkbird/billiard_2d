@@ -1,10 +1,11 @@
 import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
-  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP, SLIDE_DECEL, SPIN_DECAY,
+  SLIDE_DECEL, SPIN_DECAY,
   RAIL_SPIN_K, RAIL_SLIDE
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
+import { tipToSpin } from '../input/tip'
 import type { Vec2 } from './vec'
 import type { Ball } from '../types'
 import type { Rail, TableGeom } from '../table'
@@ -40,20 +41,12 @@ export function createSimulation(balls: Ball[], table: TableGeom): Simulation {
 export function shoot(sim: Simulation, dir: Vec2, power: number, tip?: { x: number; y: number }): void {
   const cue = sim.balls[0]
   const d = vNorm(dir)
-  const v0 = power * MAX_SHOT_SPEED
-  cue.vel = vScale(d, v0)
-  if (tip) {
-    // 击球点偏移：y 沿击球方向（高低杆）、x 垂直（塞）；初始自旋与速度损失。
-    // 夹紧到 [−SPIN_MAX_TIP, SPIN_MAX_TIP]：防止越界 tip 使速度损失系数为负、球反向出杆
-    const cx = vClamp(tip.x, -SPIN_MAX_TIP, SPIN_MAX_TIP)
-    const cy = vClamp(tip.y, -SPIN_MAX_TIP, SPIN_MAX_TIP)
-    const z = K_SIDE * cx * v0
-    const f = K_ROLL * cy * v0
-    cue.spin = { z, f }
-    cue.vel = vScale(d, v0 * (1 - K_TIP_LOSS * (cx * cx + cy * cy)))
-  } else {
-    cue.spin = undefined
-  }
+  // 击球点偏移 → 初始自旋 + 减损 v0：tipToSpin 与预测（predictShot）共用，保证两侧同公式。
+  // 无 tip 时 spin=undefined、v0 不减损（行为与现状一致）；{x:0,y:0} 显式传入仍置 spin={0,0}
+  // （引擎走滑动段摩擦而非无 spin 的纯滚动指数衰减，GameCanvas 击球时对中心击点传 undefined）
+  const { spin, v0: v0Reduced } = tipToSpin(tip, power * MAX_SHOT_SPEED)
+  cue.vel = vScale(d, v0Reduced)
+  cue.spin = spin
   sim.events = []
   sim.firstContactId = null
   sim.anyRailContact = false

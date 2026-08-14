@@ -6,8 +6,8 @@ import type { Ball } from '../game/types'
 import type { ShotOutcome } from '../game/rules/eightball'
 import { predictShot } from '../game/prediction/trajectory'
 import type { PredictionResult } from '../game/prediction/trajectory'
-import { K_ROLL, K_SIDE, MAX_SHOT_SPEED } from '../game/physics/constants'
-import { adjustTip, tipLabel } from '../game/input/tip'
+import { MAX_SHOT_SPEED } from '../game/physics/constants'
+import { adjustTip, tipLabel, tipToSpin } from '../game/input/tip'
 import type { Vec2 } from '../game/physics/vec'
 import { vDist, vNorm, vSub } from '../game/physics/vec'
 import type { SoundFX } from '../game/audio/sound'
@@ -15,15 +15,6 @@ import { buildBallTexture, buildLightTable } from '../game/render/textures'
 import type { BallTexture } from '../game/render/textures'
 
 const MARGIN = 40
-
-// 预测用初始自旋：与 shoot 同公式（z = K_SIDE·tip.x·v0、f = K_ROLL·tip.y·v0、v0 = power·MAX_SHOT_SPEED）。
-// 简化实现：直接以击球瞬间的初始 spin 传入 predictShot 的 cueSpin（其语义为触球时刻的残余 spin，
-// 行程中 z/f 已按摩擦衰减）——白球触球前行程短、衰减差异小，预测线为动态显示，此近似可接受
-function tipSpin(tip: { x: number; y: number } | undefined, power: number): { z: number; f: number } | undefined {
-  if (!tip || (tip.x === 0 && tip.y === 0)) return undefined
-  const v0 = power * MAX_SHOT_SPEED
-  return { z: K_SIDE * tip.x * v0, f: K_ROLL * tip.y * v0 }
-}
 
 export function drawTable(ctx: CanvasRenderingContext2D, table: TableGeom, w: number, h: number): void {
   const fx = MARGIN
@@ -415,15 +406,17 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     return { x: (e.clientX - rect.left) * scaleX - MARGIN, y: (e.clientY - rect.top) * scaleY - MARGIN }
   }
 
-  // 统一预瞄线刷新：按当前 dir/power/tip 计算预测——tip 经 tipSpin 以初始自旋近似传入
-  // （predictShot 的 cueSpin 语义为触球时刻残余自旋；行程短、衰减差异小，动态预测线可接受）
+  // 统一预瞄线刷新：按当前 dir/power/tip 计算预测。tip 经 tipToSpin 转成击球瞬间初始 spin
+  // 传入（predictShot 内部积分到触球时刻，白球走位呈现杆法效果）；中心击点传 undefined，
+  // 与 shoot 行为一致（{x:0,y:0} 会走滑动段摩擦，中心击球行程显著缩短）
   const refreshPrediction = () => {
     const aim = aimRef.current
     if (!aim || aim.power <= 0.02) {
       predRef.current = null
       return
     }
-    predRef.current = predictShot(sim.balls[0].pos, sim.balls, sim.table, aim.dir, aim.power, 3, tipSpin(aim.tip, aim.power))
+    const spin = tipToSpin(aim.tip.x !== 0 || aim.tip.y !== 0 ? aim.tip : undefined, aim.power * MAX_SHOT_SPEED).spin
+    predRef.current = predictShot(sim.balls[0].pos, sim.balls, sim.table, aim.dir, aim.power, 3, spin)
   }
 
   const updateAim = (p: { x: number; y: number }) => {
@@ -556,8 +549,11 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
     }
     const onKey = (e: KeyboardEvent) => {
       // tip 键（W/S/A/D/X）：在 point 门控之前处理，drag/point 两种操作模式都生效。
-      // 仅瞄准中（aimRef 非空）调节击球点，随即刷新预测线（白球走位呈现杆法效果）
-      if (aimRef.current && 'wasd x'.includes(e.key.toLowerCase())) {
+      // 仅瞄准中（aimRef 非空）调节击球点，随即刷新预测线（白球走位呈现杆法效果）。
+      // 显式键集合替代 'wasd x'.includes 子串匹配——空格键（' '）落在字符串内曾被吞掉；
+      // 修饰键守卫：Ctrl/Cmd/Alt 组合键（如 Ctrl+W 关标签页、Ctrl+A 全选、Ctrl+D 收藏）不拦截
+      const k = e.key.toLowerCase()
+      if (aimRef.current && !e.ctrlKey && !e.metaKey && !e.altKey && ['w', 'a', 's', 'd', 'x'].includes(k)) {
         e.preventDefault()
         aimRef.current.tip = adjustTip(aimRef.current.tip, e.key)
         refreshPrediction()

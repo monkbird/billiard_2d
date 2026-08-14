@@ -1,6 +1,7 @@
 import {
-  FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL,
-  SLIDE_DECEL, SPIN_DECAY, SUBSTEP_DT, RAIL_SPIN_K, RAIL_SLIDE
+  FRICTION_K, K_ROLL, K_SIDE, K_TIP_LOSS, MAX_SHOT_SPEED, MIN_STOP_SPEED,
+  RESTITUTION_BALL, RESTITUTION_RAIL, SLIDE_DECEL, SPIN_DECAY, SPIN_MAX_TIP, SUBSTEP_DT,
+  RAIL_SPIN_K, RAIL_SLIDE
 } from '../physics/constants'
 import { rayCircleHit, raySegmentIntersect, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
@@ -67,6 +68,71 @@ function offsetRails(table: TableGeom): Rail[] {
   })
 }
 
+// 摩擦子步（tracePath 与 advanceWithFriction 共用，与引擎 substep 同模型）：
+// 滑动段 vc=v−f、dv=min(SLIDE_DECEL·h, |vc|/3.5)、f += dv·sd·2.5、过零接管（nv 恰落离散零点
+// 且余强后旋时以微小反向速度继续滑动，由下一子步摩擦反向加速——拉杆回头若停球抹旋即退化）；
+// 滚动段 exp(−FRICTION_K·h)、f 跟随 v；侧旋 z 独立指数衰减。
+// flipped=true 表示线速度越过 0 反向（世界系角速度不变，f 相对新运动方向取反，调用方翻转方向）
+function frictionStep(
+  v: number,
+  s: { z: number; f: number },
+  h: number
+): { v: number; s: { z: number; f: number }; flipped: boolean } {
+  const vc = v - s.f
+  if (Math.abs(vc) > 1) {
+    const sd = Math.sign(vc)
+    const dv = Math.min(SLIDE_DECEL * h, Math.abs(vc) / 3.5)
+    const nv0 = v - dv * sd
+    const nv = Math.abs(nv0) < 1e-6 ? -1e-3 : nv0
+    s.f += (dv * sd) * 2.5
+    s.z *= Math.exp(-SPIN_DECAY * h)
+    if (nv < 0) {
+      s.f = -s.f
+      return { v: -nv, s, flipped: true }
+    }
+    return { v: nv, s, flipped: false }
+  }
+  const k = Math.exp(-FRICTION_K * h)
+  const nv = v * k
+  s.f = nv
+  s.z *= Math.exp(-SPIN_DECAY * h)
+  return { v: nv, s, flipped: false }
+}
+
+// 接近段数值积分：从起点沿 dir 行进 dist 距离（复用 tracePath 同模型摩擦），返回触球时刻的
+// 接触速度与残余自旋——取代旧的闭式 v0 − K·s（不含 K_TIP_LOSS、不含滑动段常数减速度）。
+// 白球在途中停住（v 与 |f| 均低于停球阈值）或反向（拉杆被摩擦拖回）时返回 speed=0：
+// 物理上不会触球，碰撞按零接触速度退化为无效果。
+// _pos/_dir 仅供 API 对称（一维积分只跟踪沿线的速度标量，方向仅决定翻转语义——翻转即无接触）
+export function advanceWithFriction(
+  _pos: Vec2,
+  _dir: Vec2,
+  speed: number,
+  spin: { z: number; f: number } | undefined,
+  dist: number
+): { speed: number; spin: { z: number; f: number } | undefined } {
+  let v = speed
+  let s = spin ? { z: spin.z, f: spin.f } : undefined
+  const h = SUBSTEP_DT
+  let traveled = 0
+  for (let i = 0; i < 40000; i++) {
+    if (s) {
+      const st = frictionStep(v, s, h)
+      v = st.v
+      s = st.s
+      if (st.flipped) return { speed: 0, spin: s } // 反向：球往回走，到不了目标
+    } else {
+      v *= Math.exp(-FRICTION_K * h)
+    }
+    // 停球判定（与 tracePath/isSettled 一致）：强前后旋时线速度为零并不停
+    if (v < MIN_STOP_SPEED && (!s || Math.abs(s.f) < MIN_STOP_SPEED)) return { speed: 0, spin: s }
+    traveled += v * h
+    if (traveled >= dist) break
+  }
+  // 子步过冲 ≤ 一个子步行程（≤ v·h），速度/自旋误差 ≤ 一个子步摩擦量，直接返回
+  return { speed: v, spin: s }
+}
+
 // 数值积分（与引擎 substep 同模型）：滑动→滚动摩擦含过零接管、侧旋衰减、库壁反射 + 侧旋 pull。
 // 步长取引擎子步 SUBSTEP_DT，保证预测与引擎实际轨迹在离散层面逐项一致。
 export function tracePath(
@@ -91,34 +157,15 @@ export function tracePath(
   const minY = table.bounds.y + R
   const maxY = table.bounds.y + table.bounds.h - R
   for (let total = 0; total < 40000; total++) {
-    // 摩擦（与引擎 substep 同公式）：接触点滑速 vc = v − f
+    // 摩擦（与引擎 substep 同公式，见 frictionStep）：接触点滑速 vc = v − f
     if (s) {
-      const vc = v - s.f
-      if (Math.abs(vc) > 1) {
-        // 滑动段：常数减速度同时作用于线速度与前后旋（趋近滚动）
-        const sd = Math.sign(vc)
-        const dv = Math.min(SLIDE_DECEL * h, Math.abs(vc) / 3.5)
-        const nv0 = v - dv * sd
-        // 过零接管（同引擎）：速度恰落离散零点且余强后旋时，以微小反向速度继续滑动，
-        // 由下一子步摩擦反向加速——拉杆回头（若此处停球抹旋，拉杆即退化为停球）
-        const nv = Math.abs(nv0) < 1e-6 ? -1e-3 : nv0
-        s.f += (dv * sd) * 2.5
-        if (nv < 0) {
-          // 线速度越过 0 反向：方向翻转、自旋相对新运动方向取反（世界系角速度不变）
-          d = vScale(d, -1)
-          v = -nv
-          s.f = -s.f
-        } else {
-          v = nv
-        }
-      } else {
-        // 滚动段：指数衰减，f 跟随 v
-        const k = Math.exp(-FRICTION_K * h)
-        v *= k
-        s.f = v
+      const st = frictionStep(v, s, h)
+      v = st.v
+      s = st.s
+      if (st.flipped) {
+        // 线速度越过 0 反向：方向翻转、自旋相对新运动方向取反（世界系角速度不变）
+        d = vScale(d, -1)
       }
-      // 侧旋独立衰减
-      s.z *= Math.exp(-SPIN_DECAY * h)
     } else {
       v *= Math.exp(-FRICTION_K * h)
     }
@@ -222,6 +269,8 @@ export function tracePath(
   return { points, pocket: null }
 }
 
+// cueSpin 语义：击球瞬间的初始自旋（GameCanvas 经 tipToSpin 传入），predictShot 内部按与引擎
+// 同模型的数值积分衰减到触球时刻，白球走位呈现的是触球时刻的残余自旋（而非初始值）
 export function predictShot(
   cuePos: Vec2,
   balls: Ball[],
@@ -263,9 +312,21 @@ export function predictShot(
   // 碰撞法线取接触瞬间的球心连线（hitPoint→target），与引擎子步碰撞一致；
   // 若取当前白球位置→target，切角球的预测方向会系统性偏向瞄准线方向
   const n = vNorm(vSub(target.pos, hit.hitPoint))
-  // 白球走到接触点前已被摩擦减速：指数衰减模型下 v_contact = v0 − K·行程（与 tracePath 同源）
+  // 接近段数值积分（与引擎同模型）：v0 计入 K_TIP_LOSS 减损，自旋由击球瞬间初始值积分到
+  // 触球时刻（滑动段常数减速度 + 过零翻转），得接触速度与残余自旋——取代旧闭式 v0 − K·s 且
+  // 初始 spin 当残余 spin 的近似（0.5 力满低杆 200px 接近时引擎残余 f 已翻转为前滚 ≈+315，
+  // 旧预测按初始 f=−840 显示拉杆回头——方向性背离）。cueSpin 语义 = 击球瞬间初始 spin
   const aimDist = vDist(hit.hitPoint, cuePos)
-  const vContact = Math.max(power * MAX_SHOT_SPEED - FRICTION_K * aimDist, 0)
+  let v0 = power * MAX_SHOT_SPEED
+  if (cueSpin && v0 > 0) {
+    // K_TIP_LOSS 减损：z=K_SIDE·cx·v0、f=K_ROLL·cy·v0 是 tipToSpin 的精确逆——反解 tip 偏移
+    const cx = vClamp(cueSpin.z / (K_SIDE * v0), -SPIN_MAX_TIP, SPIN_MAX_TIP)
+    const cy = vClamp(cueSpin.f / (K_ROLL * v0), -SPIN_MAX_TIP, SPIN_MAX_TIP)
+    v0 *= 1 - K_TIP_LOSS * (cx * cx + cy * cy)
+  }
+  const advanced = advanceWithFriction(cuePos, d, v0, cueSpin, aimDist)
+  const vContact = advanced.speed
+  const residualSpin = advanced.spin
   const vn = vDot(vScale(d, vContact), n)
   const targetSpeed = (vn * (1 + RESTITUTION_BALL)) / 2
   const cueRemain = vSub(vScale(d, vContact), vScale(n, targetSpeed))
@@ -274,10 +335,11 @@ export function predictShot(
   const tp = tracePath(target.pos, n, targetSpeed, table, maxSegments)
   result.targetPath = tp.points
   result.targetPocket = tp.pocket
-  if (cueRemainSpeed >= MIN_STOP_SPEED * 1.5) {
-    // 白球走位带自旋：传入击球点偏移产生的初始 spin（调用方在触球后仍保有残余自旋时传入），
-    // 拉杆回头/推杆跟进/塞球弯曲均由此数值积分呈现
-    const cp = tracePath(hit.hitPoint, vScale(cueRemain, 1 / cueRemainSpeed), cueRemainSpeed, table, Math.max(1, maxSegments - 1), cueSpin)
+  // 白球走位带自旋：传触球时刻残余 spin（拉杆回头/推杆跟进/塞球弯曲均由此数值积分呈现）。
+  // 阈值与引擎 isSettled 对齐：残余强前后旋（|f| ≥ MIN_STOP_SPEED）时即使线速度低于阈值
+  // 白球仍在滑动（会被自旋继续推前/拖回），必须继续画线——否则正碰拉杆显示"停在目标球处"
+  if (cueRemainSpeed > 0 && (cueRemainSpeed >= MIN_STOP_SPEED * 1.5 || (residualSpin && Math.abs(residualSpin.f) >= MIN_STOP_SPEED))) {
+    const cp = tracePath(hit.hitPoint, vScale(cueRemain, 1 / cueRemainSpeed), cueRemainSpeed, table, Math.max(1, maxSegments - 1), residualSpin)
     result.cuePath = cp.points
   }
   return result
