@@ -62,7 +62,10 @@ export function shoot(sim: Simulation, dir: Vec2, power: number, tip?: { x: numb
 
 export function isSettled(sim: Simulation): boolean {
   if (!sim.shotActive) return true
-  return sim.balls.every((b) => !b.inPlay || vLen(b.vel) < MIN_STOP_SPEED)
+  // 线速度低于阈值还不够：强前后旋（|f| ≥ 阈值）的球即使中心速度近乎零仍处于滑动状态
+  // （接触点滑速 vc = v − f 仍大），摩擦会使其反向/继续加速——拉杆回头过零瞬间若判停即冻结。
+  // 侧旋 z 不驱动平移，不参与判定
+  return sim.balls.every((b) => !b.inPlay || (vLen(b.vel) < MIN_STOP_SPEED && (!b.spin || Math.abs(b.spin.f) < MIN_STOP_SPEED)))
 }
 
 // 空闲判定：全静止且无重叠。重叠的静止球仍需位置修正（物理分离），不属空闲——
@@ -216,20 +219,19 @@ function substep(sim: Simulation, h: number): void {
     }
     // 前后旋：滑动收敛到滚动。摩擦作用于接触点滑速 vc = v − f（f 为 R·ω 线速度当量，滚动条件 f=v）：
     // 线速度与前后旋分别以 SLIDE_DECEL 与 2.5×SLIDE_DECEL 收敛，|vc| 总衰减率 3.5×SLIDE_DECEL。
+    // dv 以 |vc|/3.5 封顶 → 每步恰落滚动线或同侧逼近，无过冲振荡（原"吸附到滚动"防振荡分支
+    // 因此为死代码：2.5·dv ≤ 2.5/3.5·|vc| < |vc|，分支门 |vc|>1 内恒不成立，已删除）。
     // 线速度允许越过 0 反向（拉杆：白球后旋被摩擦反向拖回），方向反转时自旋相对新方向取反
     const vc = speed - sp.f
     if (Math.abs(vc) > 1) {
       const s = Math.sign(vc)
       const dv = Math.min(SLIDE_DECEL * h, Math.abs(vc) / 3.5)
-      const nv = speed - dv * s
-      if (Math.abs(nv) < 1e-6) { b.vel = { x: 0, y: 0 }; b.spin = undefined; continue }
-      // 一步内 f 将越过滚动线（|vc| ≤ 2.5·dv）时直接吸附到滚动（f=nv，vc=0）：
-      // 否则离散步长会让 vc 在滚动线两侧来回振荡（极限环），永不进入滚动段
-      if (Math.abs(vc) <= 2.5 * dv) {
-        sp.f = nv
-      } else {
-        sp.f += (dv * s) * 2.5
-      }
+      const nv0 = speed - dv * s
+      // 速度恰落在离散零点（speed == SLIDE_DECEL·h 且余强后旋）：此处停球抹旋会把拉杆退化为
+      // 停球——物理上接触点仍在滑移（|vc|>1），摩擦应使球反向起步；以微小反向速度继续滑动，
+      // 由下方翻转路径接管过零（下一次步即被摩擦反向加速）
+      const nv = Math.abs(nv0) < 1e-6 ? -1e-3 : nv0
+      sp.f += (dv * s) * 2.5
       b.vel = vScale(dir, nv)
       // 线速度越过 0 反向：自旋相对新运动方向取反（世界系角速度不变）
       if (nv < 0) sp.f = -sp.f

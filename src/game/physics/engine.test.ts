@@ -202,6 +202,20 @@ describe('滑动→滚动摩擦', () => {
     expect(Math.abs(b.vel.x - (b.spin?.f ?? 0))).toBeLessThan(100)
   })
 
+  it('滑动中速度恰落在离散零点（v=25, 强后旋）：不硬停，摩擦把球反向拖回', () => {
+    // 速度恰等于 SLIDE_DECEL·h（6000/240=25）且余强后旋 f=−500：此处 nv=0，若停球抹旋
+    // 拉杆即退化为停球；物理上接触点仍以 525 px/s 前滑，摩擦应使球越过零并反向加速（回头）
+    const sim = createSimulation([{ id: 0, pos: { x: 100, y: 100 }, vel: { x: 25, y: 0 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 0, f: -500 } }], table)
+    for (let i = 0; i < 2; i++) stepSimulation(sim, 1 / 60)
+    const b = sim.balls[0]
+    // 两帧后已被摩擦反向加速至 ≈−124 px/s（自旋未抹除）
+    expect(b.vel.x).toBeLessThan(-10)
+    expect(b.spin).toBeDefined()
+    // 终态：白球确实回头（x 明显小于出发点，而非停在 100 附近）
+    runUntilSettled(sim)
+    expect(sim.balls[0].pos.x).toBeLessThan(95)
+  })
+
   it('无 spin 球：滚动指数衰减（与现状一致的行程）', () => {
     const sim = createSimulation([ball(1, 100, 100, 1500, 0)], table)
     // 注意：从 x=100 出发 1500 px/s 的无 spin 球会在 x=874 撞右库壁反弹，
