@@ -1,23 +1,9 @@
 import { ballGroup } from '../types'
 import type { BallGroup } from '../types'
+import type { ShotOutcome } from './types'
 
 export type GameMode = 'pvp' | 'ai' | 'online'
 export type Phase = 'break' | 'play' | 'free-ball' | 'game-over'
-
-export interface ShotOutcome {
-  firstContactId: number | null
-  railContact: boolean
-  // 触球后碰库：白球首次触球之后才发生的库壁碰撞。犯规豁免（无进球时有球碰库即合法）
-  // 按标准规则用此字段而非 railContact——白球先碰库再轻蹭目标球（无触球后碰库）是真实犯规
-  railAfterContact: boolean
-  pocketedIds: number[]
-  // 统计扩展（applyShot 不消费，透传给对局统计层）：
-  // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）；
-  // 球 id → 本杆碰库次数（多库反弹成就判定用）
-  pocketedPockets?: Record<number, number>
-  railContactBallIds?: number[]
-  railContactCounts?: Record<number, number>
-}
 
 export interface GameState {
   mode: GameMode

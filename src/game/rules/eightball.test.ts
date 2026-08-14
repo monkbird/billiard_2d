@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyShot, confirmCuePlaced, countRemaining, createGame } from './eightball'
-import type { GameState, ShotOutcome } from './eightball'
+import type { GameState } from './eightball'
+import type { ShotOutcome } from './types'
 import type { BallGroup } from '../types'
 
 function shot(partial: Partial<ShotOutcome>): ShotOutcome {

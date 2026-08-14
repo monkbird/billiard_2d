@@ -1,7 +1,8 @@
 // 单局统计：跨杆累计（犯规/连杆/进球/开球绝杀/分差），供对局记录与成就判定使用。
 // 统计与规则状态（GameState）分离——applyShot 保持纯规则流转，累计在 App 层逐杆调用
 import { ballGroup } from '../types'
-import type { GameState, ShotOutcome } from '../rules/eightball'
+import type { GameState } from '../rules/eightball'
+import type { ShotOutcome } from '../rules/types'
 
 export interface MatchStats {
   fouls: [number, number]          // 双方犯规次数

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyShot, createGame } from '../rules/eightball'
-import type { GameState, ShotOutcome } from '../rules/eightball'
+import type { GameState } from '../rules/eightball'
+import type { ShotOutcome } from '../rules/types'
 import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './match'
 
 const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
