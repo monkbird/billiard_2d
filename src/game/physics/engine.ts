@@ -1,7 +1,8 @@
 import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
-  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP, SLIDE_DECEL, SPIN_DECAY
+  K_SIDE, K_ROLL, K_TIP_LOSS, SPIN_MAX_TIP, SLIDE_DECEL, SPIN_DECAY,
+  RAIL_SPIN_K, RAIL_SLIDE
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import type { Vec2 } from './vec'
@@ -155,6 +156,19 @@ function substep(sim: Simulation, h: number): void {
       const vn = vDot(b.vel, n)
       if (vn < 0) {
         b.vel = vSub(b.vel, vScale(n, vn * (1 + RESTITUTION_RAIL)))
+        // 侧旋：切向分量受自旋影响（塞球碰库弯曲）；库壁摩擦衰减切向与侧旋
+        const sp = b.spin
+        if (sp) {
+          const vt = vSub(b.vel, vScale(n, vDot(b.vel, n)))
+          const vtLen = vLen(vt)
+          if (vtLen > 1e-9) {
+            const vtDir = vScale(vt, 1 / vtLen)
+            const pull = RAIL_SPIN_K * sp.z
+            b.vel = vAdd(vSub(b.vel, vScale(vt, RAIL_SLIDE)), vScale(vtDir, pull))
+          }
+          sp.z *= 1 - RAIL_SLIDE
+          sp.f *= 1 - RAIL_SLIDE
+        }
         sim.anyRailContact = true
         sim.events.push({ type: 'rail', ballId: b.id })
       }

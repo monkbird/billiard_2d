@@ -223,3 +223,23 @@ describe('滑动→滚动摩擦', () => {
     expect(Math.abs(sim.balls[0].spin!.z)).toBeLessThan(800)
   })
 })
+
+describe('库壁侧旋', () => {
+  it('右塞球碰右库壁：切向速度被拉向 +y（旋转方向）', () => {
+    // 球贴右库壁向右滚（vy 仅 1），带正侧旋 z>0（右塞）：
+    // 碰撞发生在第一帧内，碰撞后立即比较切向速度，避免侧旋拉向运动在 10 帧窗口内触达对侧库壁
+    const spin = { id: 0, pos: { x: 885, y: 200 }, vel: { x: 600, y: 1 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 1200, f: 600 } }
+    const plain = { ...spin, spin: undefined }
+    const s1 = createSimulation([spin], table)
+    const s2 = createSimulation([plain], table)
+    let steps = 0
+    while (steps < 60 && !s1.events.some((e) => e.type === 'rail')) {
+      stepSimulation(s1, 1 / 60)
+      stepSimulation(s2, 1 / 60)
+      steps++
+    }
+    expect(s1.events.some((e) => e.type === 'rail')).toBe(true)
+    // 无侧旋：库壁反射不改变切向（vy≈1）；侧旋 z>0：vy 被拉向 +y 至数百量级
+    expect(s1.balls[0].vel.y).toBeGreaterThan(s2.balls[0].vel.y + 300)
+  })
+})
