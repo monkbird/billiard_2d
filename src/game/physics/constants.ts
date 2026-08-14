@@ -13,7 +13,7 @@ export const SIDE_POCKET_R = 26
 export const SPIN_MAX_TIP = 0.7        // 击球点最大偏移
 export const SLIDE_DECEL = 12000       // 滑动段常数减速度 px/s²
 export const SPIN_DECAY = 0.5          // 侧旋桌面指数衰减
-export const RAIL_SPIN_K = 6           // 库壁侧旋→切向速度系数
+export const RAIL_SPIN_K = 1.0         // 库壁侧旋→切向速度系数（6 时满杆 pull≈6048=2.5×MAX_SHOT_SPEED，速度爆炸；1.0 时满杆 pull≈1008≈0.42×MAX_SHOT_SPEED）
 export const RAIL_SLIDE = 0.12         // 库壁切向摩擦 μ_w
 export const K_SIDE = 0.6              // tip.x → 侧旋
 export const K_ROLL = 1.0              // tip.y → 前后旋
