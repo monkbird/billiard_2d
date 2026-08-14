@@ -7,8 +7,9 @@ import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
-import { createTable, rackBalls } from './game/table'
-import { applyShot, confirmCuePlaced, countRemaining, createGame } from './game/rules/eightball'
+import { createTable } from './game/table'
+import { RULES } from './game/rules'
+import { countRemaining } from './game/rules/eightball'
 import type { GameState } from './game/rules/eightball'
 import type { ShotOutcome } from './game/rules/types'
 import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
@@ -31,17 +32,20 @@ const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.ho
 // AI 思考时间按难度递增：简单少想（易失误）、困难多想（走位/防守搜索量大，决策更准）
 const AI_THINK_MS: Record<Difficulty, number> = { easy: 600, medium: 900, hard: 1400 }
 
+// 阶段 0 规则占位：Task 6 为 Settings 增加 rule 字段后替换为 settings.rule 分发
+const ACTIVE_RULE = 'eightball' as const
+
 export default function App() {
   const [screen, setScreen] = useState<'menu' | 'game'>('menu')
   const [settings, setSettings] = useState<Settings>({ mode: 'ai', difficulty: 'medium', control: 'drag', sound: true })
-  const [gameState, setGameState] = useState<GameState>(() => createGame('ai'))
+  const [gameState, setGameState] = useState<GameState>(() => RULES[ACTIVE_RULE].createGame('ai'))
   const [statsOpen, setStatsOpen] = useState(false)
   const [online, setOnline] = useState<{ net: NetConn; role: 'host' | 'guest'; status: NetStatus; peerLeft: boolean } | null>(null)
   const [onlineMenuOpen, setOnlineMenuOpen] = useState(false)
   // 初始 sim 仅占位：挂载时 screen='menu' 不会渲染到画布，startGame 时会重建。
   // 惰性初始化：useRef 的初始值参数每次 render 都会被求值，直接传 createSimulation(...) 会白跑
   const simRef = useRef<Simulation | null>(null)
-  if (simRef.current === null) simRef.current = createSimulation(rackBalls(table), table)
+  if (simRef.current === null) simRef.current = createSimulation(RULES[ACTIVE_RULE].rackBalls(table), table)
   const soundRef = useRef(new SoundFX())
   // 本局统计与落库标记：局末（game-over）时写入 localStorage 并判定成就
   const statsRef = useRef<MatchStats>(emptyMatchStats())
@@ -62,17 +66,17 @@ export default function App() {
   }, [settings.sound])
 
   const resetGame = useCallback(() => {
-    simRef.current = createSimulation(rackBalls(table), table)
+    simRef.current = createSimulation(RULES[ACTIVE_RULE].rackBalls(table), table)
     // 新 sim 的 shotActive=true 由引擎空闲自停处理（GameCanvas 首帧即停），无需手动复位
     statsRef.current = emptyMatchStats()
     recordedRef.current = false
-    setGameState(createGame(settings.mode))
+    setGameState(RULES[ACTIVE_RULE].createGame(settings.mode))
   }, [settings.mode])
 
   const startGame = (s: Settings) => {
     setSettings(s)
-    setGameState(createGame(s.mode))
-    simRef.current = createSimulation(rackBalls(table), table)
+    setGameState(RULES[ACTIVE_RULE].createGame(s.mode))
+    simRef.current = createSimulation(RULES[ACTIVE_RULE].rackBalls(table), table)
     statsRef.current = emptyMatchStats()
     recordedRef.current = false
     setScreen('game')
@@ -88,7 +92,7 @@ export default function App() {
       shoot(simRef.current!, m.dir, m.power, m.tip)
     } else if (m.type === 'place-cue') {
       placeCueBall(simRef.current!, m.pos, 'free')
-      setGameState((prev) => confirmCuePlaced(prev))
+      setGameState((prev) => RULES[prev.rule].confirmCuePlaced?.(prev) ?? prev)
     } else if (m.type === 'hello') {
       // 仅 host 处理 hello（服务器在 join 成功时只向 host 通知；guest 收到 host 的 hello 应忽略，
       // 否则会反向回发 state 造成对局状态被 guest 覆盖）
@@ -104,7 +108,7 @@ export default function App() {
       // host 收到 restart 后广播初始 state 给对方
       // resetGame 的 setState 经 React 异步生效，gameStateRef 此刻仍是旧状态；
       // 显式构造同源初始 state，保证广播内容与本地重开一致
-      gameStateRef.current = createGame('online')
+      gameStateRef.current = RULES[ACTIVE_RULE].createGame('online')
       onlineRef.current?.net.sendPeer({
         type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
@@ -144,8 +148,8 @@ export default function App() {
     net.start()
     setOnline({ net, role, status: 'connecting', peerLeft: false })
     setSettings((s) => ({ ...s, mode: 'online' }))
-    setGameState(createGame('online'))
-    simRef.current = createSimulation(rackBalls(table), table)
+    setGameState(RULES[ACTIVE_RULE].createGame('online'))
+    simRef.current = createSimulation(RULES[ACTIVE_RULE].rackBalls(table), table)
     setScreen('game')
   }, [handlePeerMsg])
 
@@ -155,7 +159,7 @@ export default function App() {
       simRef.current!.balls[0].inPlay = false
     }
     const prev = gameStateRef.current
-    const next = applyShot(prev, outcome)
+    const next = RULES[prev.rule].applyShot(prev, outcome)
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
     setGameState(next)
@@ -184,7 +188,7 @@ export default function App() {
 
   // 自由球摆放确认：本地流转阶段；guest 追加发送 place-cue 让 host 同步摆放
   const onCuePlaced = useCallback((pos: Vec2) => {
-    setGameState((prev) => confirmCuePlaced(prev))
+    setGameState((prev) => RULES[prev.rule].confirmCuePlaced?.(prev) ?? prev)
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'place-cue', pos })
   }, [])
 
@@ -196,7 +200,7 @@ export default function App() {
   // 重摆（开球 8 号进袋）
   useEffect(() => {
     if (gameState.needsRerack) {
-      simRef.current = createSimulation(rackBalls(table), table)
+      simRef.current = createSimulation(RULES[ACTIVE_RULE].rackBalls(table), table)
       setGameState((s) => ({ ...s, needsRerack: false, message: '重摆完成，请重新开球' }))
     }
   }, [gameState.needsRerack])
