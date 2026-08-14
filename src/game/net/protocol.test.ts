@@ -40,6 +40,13 @@ describe('协议编解码', () => {
     expect(decodeServer(encode(server))).toEqual(server)
   })
 
+  it('shot 消息携带可选 tip', () => {
+    const m: PeerMsg = { type: 'shot', dir: { x: 1, y: 0 }, power: 0.5, tip: { x: -0.3, y: 0.5 } }
+    expect(decodePeer(encode(m))).toEqual(m)
+    const plain: PeerMsg = { type: 'shot', dir: { x: 1, y: 0 }, power: 0.5 }
+    expect(decodePeer(encode(plain))).toEqual(plain)
+  })
+
   it('非法 JSON 与未知 type 返回 null', () => {
     expect(decodePeer('not json')).toBeNull()
     expect(decodePeer('{"type":"bogus"}')).toBeNull()

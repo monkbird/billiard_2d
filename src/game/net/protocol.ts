@@ -11,7 +11,7 @@ import type { GameState } from '../rules/eightball'
 
 export type PeerMsg =
   | { type: 'hello'; role: 'host' | 'guest' }
-  | { type: 'shot'; dir: Vec2; power: number }
+  | { type: 'shot'; dir: Vec2; power: number; tip?: { x: number; y: number } }
   | { type: 'place-cue'; pos: Vec2 }
   | { type: 'state'; balls: Ball[]; gameState: GameState }
   | { type: 'restart' }

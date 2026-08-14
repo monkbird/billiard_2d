@@ -80,7 +80,7 @@ export default function App() {
       // 守卫：本地 sim 尚有飞行中的球时拒绝注入——shoot 会清空 events，
       // 失步 guest 的击球会吞掉飞行中这杆的进袋记录、导致 host 结算缺袋
       if (simRef.current.shotActive) return
-      shoot(simRef.current, m.dir, m.power)
+      shoot(simRef.current, m.dir, m.power, m.tip)
     } else if (m.type === 'place-cue') {
       placeCueBall(simRef.current, m.pos, 'free')
       setGameState((prev) => confirmCuePlaced(prev))
@@ -181,8 +181,8 @@ export default function App() {
   }, [])
 
   // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）
-  const onFire = useCallback((dir: Vec2, power: number) => {
-    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power })
+  const onFire = useCallback((dir: Vec2, power: number, tip?: { x: number; y: number }) => {
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip })
   }, [])
 
   // 重摆（开球 8 号进袋）
