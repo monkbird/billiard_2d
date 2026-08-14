@@ -26,6 +26,8 @@ const base = (over: Partial<MatchRecord>): MatchRecord => ({
   potShots: [3, 0],
   eightPocketIdx: -1,
   eightViaRail: false,
+  eightRailCount: 0,
+  maxRailBeforePot: 0,
   ...over
 })
 
@@ -38,9 +40,9 @@ const ids = (record: MatchRecord, t: Totals, unlocked: string[] = []): string[] 
   evaluateAchievements(record, t, new Set(unlocked))
 
 describe('成就定义', () => {
-  it('34 个成就，id 唯一', () => {
-    expect(ACHIEVEMENTS.length).toBe(34)
-    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(34)
+  it('51 个成就，id 唯一', () => {
+    expect(ACHIEVEMENTS.length).toBe(51)
+    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(51)
   })
 })
 
@@ -233,6 +235,98 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ cuePocketed: [0, 2] }), totals())).toContain('moon-ball')
     expect(ids(base({ cuePocketed: [1, 0] }), totals())).not.toContain('moon-ball')
     expect(ids(base({ cuePocketed: [0, 0], winner: 1 }), totals())).not.toContain('moon-ball')
+  })
+
+  it('零封：获胜且对方一球未进', () => {
+    expect(ids(base({ pocketedCounts: [7, 0] }), totals())).toContain('shutout')
+    expect(ids(base({ pocketedCounts: [5, 2] }), totals())).not.toContain('shutout')
+    expect(ids(base({ pocketedCounts: [0, 7], winner: 1 }), totals())).toContain('shutout')
+  })
+
+  it('一杆四响：单杆连进 4 球', () => {
+    expect(ids(base({ maxShotPots: [4, 0] }), totals())).toContain('quad-pot')
+    expect(ids(base({ maxShotPots: [3, 0] }), totals())).not.toContain('quad-pot')
+  })
+
+  it('五连鞭 / 七连鞭：单局连击 5 / 7', () => {
+    expect(ids(base({ maxStreak: [4, 0] }), totals())).not.toContain('streak-5')
+    expect(ids(base({ maxStreak: [5, 0] }), totals())).toContain('streak-5')
+    expect(ids(base({ maxStreak: [6, 0] }), totals())).not.toContain('streak-7')
+    expect(ids(base({ maxStreak: [7, 0] }), totals())).toContain('streak-7')
+  })
+
+  it('角袋绝杀：8 号进角袋获胜', () => {
+    expect(ids(base({ eightPocketIdx: 0 }), totals())).toContain('corner-eight')
+    expect(ids(base({ eightPocketIdx: 3 }), totals())).toContain('corner-eight')
+    expect(ids(base({ eightPocketIdx: 4 }), totals())).not.toContain('corner-eight')
+    expect(ids(base({ eightPocketIdx: 0, winner: 1 }), totals())).not.toContain('corner-eight')
+  })
+
+  it('双库绝杀：8 号碰 2 库进袋获胜', () => {
+    expect(ids(base({ eightRailCount: 1 }), totals())).not.toContain('double-bank')
+    expect(ids(base({ eightRailCount: 2 }), totals())).toContain('double-bank')
+    expect(ids(base({ eightRailCount: 2, winner: 1 }), totals())).not.toContain('double-bank')
+  })
+
+  it('三库奇兵：任一球碰 3 库后进袋', () => {
+    expect(ids(base({ maxRailBeforePot: 2 }), totals())).not.toContain('triple-bank')
+    expect(ids(base({ maxRailBeforePot: 3 }), totals())).toContain('triple-bank')
+  })
+
+  it('单杆四百：单杆得分 ≥400', () => {
+    expect(ids(base({ bestShotScore: [399, 0] }), totals())).not.toContain('ton-400')
+    expect(ids(base({ bestShotScore: [400, 0] }), totals())).toContain('ton-400')
+  })
+
+  it('三千分俱乐部：单局 ≥3000 分', () => {
+    expect(ids(base({ scores: [2999, 0] }), totals())).not.toContain('grand-3000')
+    expect(ids(base({ scores: [3000, 0] }), totals())).toContain('grand-3000')
+  })
+
+  it('绝对碾压：领先 ≥500 分获胜', () => {
+    expect(ids(base({ maxLead: [499, 0] }), totals())).not.toContain('crush')
+    expect(ids(base({ maxLead: [500, 0] }), totals())).toContain('crush')
+  })
+
+  it('深渊归来：落后 ≥500 分翻盘获胜', () => {
+    expect(ids(base({ minLead: [-499, 0] }), totals())).not.toContain('abyss')
+    expect(ids(base({ minLead: [-500, 0] }), totals())).toContain('abyss')
+    expect(ids(base({ minLead: [-600, 0], winner: 1 }), totals())).not.toContain('abyss')
+  })
+
+  it('常胜元帅：累计获胜 25 局', () => {
+    expect(ids(base({ winner: 0 }), totals({ wins: 24 }))).not.toContain('marshal')
+    expect(ids(base({ winner: 0 }), totals({ wins: 25 }))).toContain('marshal')
+  })
+
+  it('网络新秀：完成一局联机', () => {
+    expect(ids(base({}), totals({ onlineGames: 0 }))).not.toContain('online-novice')
+    expect(ids(base({}), totals({ onlineGames: 1 }))).toContain('online-novice')
+  })
+
+  it('网战胜手：联机本机获胜 3 局', () => {
+    // 联机记录落库 mode 已转 pvp，onlineRole 标记联机；guest 视角（winner=1 + onlineRole guest）也计本机胜
+    expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 2 }))).not.toContain('online-ace')
+    expect(ids(base({ difficulty: null, winner: 0, onlineRole: 'host' }), totals({ onlineWins: 3 }))).toContain('online-ace')
+    expect(ids(base({ difficulty: null, winner: 1, onlineRole: 'guest' }), totals({ onlineWins: 3 }))).toContain('online-ace')
+    // host 输局（winner=1 且 host）不计本机胜；无 onlineRole 的纯 pvp 不计联机
+    expect(ids(base({ difficulty: null, winner: 1, onlineRole: 'host' }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
+    expect(ids(base({ winner: 0 }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
+  })
+
+  it('同屏对决：完成一局双人模式', () => {
+    expect(ids(base({}), totals({ pvpGames: 0 }))).not.toContain('pvp-duel')
+    expect(ids(base({}), totals({ pvpGames: 1 }))).toContain('pvp-duel')
+  })
+
+  it('同屏霸主：双人模式获胜 5 局', () => {
+    expect(ids(base({ mode: 'pvp', difficulty: null, winner: 0 }), totals({ pvpWins: 4 }))).not.toContain('pvp-ace')
+    expect(ids(base({ mode: 'pvp', difficulty: null, winner: 0 }), totals({ pvpWins: 5 }))).toContain('pvp-ace')
+  })
+
+  it('百球大师：累计打进 100 球', () => {
+    expect(ids(base({}), totals({ totalPots: 99 }))).not.toContain('pot-century')
+    expect(ids(base({}), totals({ totalPots: 100 }))).toContain('pot-century')
   })
 
   it('已解锁的成就不再重复返回', () => {

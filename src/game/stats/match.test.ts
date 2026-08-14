@@ -4,7 +4,7 @@ import type { GameState, ShotOutcome } from '../rules/eightball'
 import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './match'
 
 const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
-  firstContactId: 1, railContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], ...over
+  firstContactId: 1, railContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], railContactCounts: {}, ...over
 })
 
 describe('accumulateMatchStats', () => {
@@ -160,6 +160,34 @@ describe('accumulateMatchStats', () => {
     accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [8], pocketedPockets: { 8: 0 } }))
     expect(stats.eightPocketIdx).toBe(0)
     expect(stats.eightViaRail).toBe(false)
+  })
+
+  it('8 号碰 2 库进袋：eightRailCount 记录', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [8], pocketedPockets: { 8: 0 } }))
+    accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [8], pocketedPockets: { 8: 0 }, railContactBallIds: [8], railContactCounts: { 8: 2 } }))
+    expect(stats.eightRailCount).toBe(2)
+    expect(stats.eightViaRail).toBe(true)
+  })
+
+  it('多库反弹：进袋球的最大碰库次数记录到 maxRailBeforePot', () => {
+    const stats = emptyMatchStats()
+    const prev = createGame('ai')
+    const next = applyShot(prev, shot({ pocketedIds: [1] }))
+    accumulateMatchStats(stats, prev, next, shot({ pocketedIds: [1], railContactCounts: { 1: 3 } }))
+    expect(stats.maxRailBeforePot).toBe(3)
+  })
+
+  it('buildMatchRecord 透传碰库统计与 onlineRole', () => {
+    const stats = emptyMatchStats()
+    stats.eightRailCount = 2
+    stats.maxRailBeforePot = 3
+    const over: GameState = { ...createGame('online'), phase: 'game-over', winner: 1, scores: [0, 300], message: 'x' }
+    const record = buildMatchRecord(over, stats, { mode: 'pvp' }, '2026-08-14 10:00', 'guest')
+    expect(record.eightRailCount).toBe(2)
+    expect(record.maxRailBeforePot).toBe(3)
+    expect(record.onlineRole).toBe('guest')
   })
 
   it('翻盘记录：落后分差反映在 minLead', () => {

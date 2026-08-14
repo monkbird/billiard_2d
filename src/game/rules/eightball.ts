@@ -9,9 +9,11 @@ export interface ShotOutcome {
   railContact: boolean
   pocketedIds: number[]
   // 统计扩展（applyShot 不消费，透传给对局统计层）：
-  // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）
+  // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）；
+  // 球 id → 本杆碰库次数（多库反弹成就判定用）
   pocketedPockets?: Record<number, number>
   railContactBallIds?: number[]
+  railContactCounts?: Record<number, number>
 }
 
 export interface GameState {

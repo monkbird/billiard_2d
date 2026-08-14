@@ -11,6 +11,11 @@ export interface Totals {
   aiWins: number     // 累计击败 AI 局数
   currentWinStreak: number  // 当前连胜局数（输局归零）
   bestWinStreak: number     // 历史最长连胜
+  totalPots: number  // 累计进球总数（双方合计）
+  pvpGames: number   // 双人同屏模式累计局数
+  pvpWins: number    // 双人同屏模式玩家 1 累计胜场
+  onlineGames: number // 联机模式累计局数
+  onlineWins: number  // 联机模式本机累计胜场（guest 视角 winner=1 也算胜）
 }
 
 export interface Best {
@@ -33,7 +38,7 @@ export function emptyStats(): StatsData {
     records: [],
     achievements: {},
     best: null,
-    totals: { games: 0, wins: 0, aiWins: 0, currentWinStreak: 0, bestWinStreak: 0 }
+    totals: { games: 0, wins: 0, aiWins: 0, currentWinStreak: 0, bestWinStreak: 0, totalPots: 0, pvpGames: 0, pvpWins: 0, onlineGames: 0, onlineWins: 0 }
   }
 }
 
@@ -52,7 +57,12 @@ export function loadStats(): StatsData {
         wins: parsed.totals?.wins ?? 0,
         aiWins: parsed.totals?.aiWins ?? 0,
         currentWinStreak: parsed.totals?.currentWinStreak ?? 0,
-        bestWinStreak: parsed.totals?.bestWinStreak ?? 0
+        bestWinStreak: parsed.totals?.bestWinStreak ?? 0,
+        totalPots: parsed.totals?.totalPots ?? 0,
+        pvpGames: parsed.totals?.pvpGames ?? 0,
+        pvpWins: parsed.totals?.pvpWins ?? 0,
+        onlineGames: parsed.totals?.onlineGames ?? 0,
+        onlineWins: parsed.totals?.onlineWins ?? 0
       }
     }
   } catch {
@@ -83,12 +93,21 @@ export function applyRecord(
   now = new Date().toLocaleString('zh-CN', { hour12: false })
 ): { data: StatsData; newAchievements: NewAchievement[] } {
   const currentWinStreak = record.winner === 0 ? data.totals.currentWinStreak + 1 : 0
+  // 联机记录落库时 mode 已转 pvp（stats 层只识别 ai/pvp），onlineRole 的存在即联机标记。
+  // "本机获胜"：host 视角 winner=0，guest 视角 winner=1（onlineRole 记录本机角色）
+  const isOnline = record.onlineRole !== undefined
+  const onlineWin = isOnline && (record.winner === 0 || (record.onlineRole === 'guest' && record.winner === 1))
   const totals = {
     games: data.totals.games + 1,
     wins: data.totals.wins + (record.winner === 0 ? 1 : 0),
     aiWins: data.totals.aiWins + (record.mode === 'ai' && record.winner === 0 ? 1 : 0),
     currentWinStreak,
-    bestWinStreak: Math.max(data.totals.bestWinStreak, currentWinStreak)
+    bestWinStreak: Math.max(data.totals.bestWinStreak, currentWinStreak),
+    totalPots: data.totals.totalPots + record.pocketedCounts[0] + record.pocketedCounts[1],
+    pvpGames: data.totals.pvpGames + (record.mode === 'pvp' && !isOnline ? 1 : 0),
+    pvpWins: data.totals.pvpWins + (record.mode === 'pvp' && !isOnline && record.winner === 0 ? 1 : 0),
+    onlineGames: data.totals.onlineGames + (isOnline ? 1 : 0),
+    onlineWins: data.totals.onlineWins + (onlineWin ? 1 : 0)
   }
   // 成就判定用"含本局"的累计值
   const freshIds = evaluateAchievements(record, totals, new Set(Object.keys(data.achievements)))

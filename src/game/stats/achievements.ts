@@ -18,6 +18,12 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'pvp-king', name: '双人霸主', desc: '双人模式下赢得一局', icon: '🎭', cat: '生涯' },
   { id: 'streak-3', name: '连胜传说', desc: '跨局连胜达到 3 局', icon: '🔗', cat: '生涯' },
   { id: 'ai-slayer-20', name: 'AI 屠夫', desc: '累计击败 AI 20 次', icon: '💀', cat: '生涯' },
+  { id: 'marshal', name: '常胜元帅', desc: '累计获胜 25 局', icon: '🎖️', cat: '生涯' },
+  { id: 'online-novice', name: '网络新秀', desc: '完成一局联机对局', icon: '🛰️', cat: '生涯' },
+  { id: 'online-ace', name: '网战胜手', desc: '联机模式本机获胜 3 局', icon: '🌐', cat: '生涯' },
+  { id: 'pvp-duel', name: '同屏对决', desc: '完成一局双人模式对局', icon: '👥', cat: '生涯' },
+  { id: 'pvp-ace', name: '同屏霸主', desc: '双人模式获胜 5 局', icon: '🏯', cat: '生涯' },
+  { id: 'pot-century', name: '百球大师', desc: '累计打进 100 颗球', icon: '🎳', cat: '生涯' },
   { id: 'break-pot', name: '开球见血', desc: '开球直接进球', icon: '🎯', cat: '技巧' },
   { id: 'break-eight', name: '开球绝杀', desc: '开球直接打进 8 号球', icon: '💥', cat: '技巧' },
   { id: 'triple', name: '一杆三连', desc: '单局打出 3 连击', icon: '🔥', cat: '技巧' },
@@ -33,6 +39,13 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'break-hattrick', name: '开球帽子戏法', desc: '开球直接打进 3 球', icon: '🧨', cat: '技巧' },
   { id: 'bank-eight', name: '翻袋绝杀', desc: '8 号翻袋进袋获胜', icon: '🌀', cat: '技巧' },
   { id: 'side-eight', name: '中袋绝杀', desc: '8 号进中袋获胜', icon: '🕳️', cat: '技巧' },
+  { id: 'shutout', name: '零封', desc: '获胜且对方一球未进', icon: '🧹', cat: '技巧' },
+  { id: 'quad-pot', name: '一杆四响', desc: '单杆连进 4 球', icon: '4️⃣', cat: '技巧' },
+  { id: 'streak-5', name: '五连鞭', desc: '单局打出 5 连击', icon: '🐍', cat: '技巧' },
+  { id: 'streak-7', name: '七连鞭', desc: '单局打出 7 连击（完美清台）', icon: '🐉', cat: '技巧' },
+  { id: 'corner-eight', name: '角袋绝杀', desc: '8 号进角袋获胜', icon: '🧭', cat: '技巧' },
+  { id: 'double-bank', name: '双库绝杀', desc: '8 号碰 2 次库后进袋获胜', icon: '🎢', cat: '技巧' },
+  { id: 'triple-bank', name: '三库奇兵', desc: '任一球碰 3 次库后进袋', icon: '🪂', cat: '技巧' },
   { id: 'grand', name: '千分俱乐部', desc: '单局得分达到 1000', icon: '💰', cat: '高分·AI' },
   { id: 'comeback', name: '翻盘之王', desc: '落后 200 分以上反超获胜', icon: '🔄', cat: '高分·AI' },
   { id: 'hard-win', name: '高难度挑战', desc: '战胜困难难度 AI', icon: '🤖', cat: '高分·AI' },
@@ -44,7 +57,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ton-300', name: '单杆三百', desc: '单杆得分达到 300', icon: '💎', cat: '高分·AI' },
   { id: 'grand-2000', name: '两千分俱乐部', desc: '单局得分达到 2000', icon: '🏆', cat: '高分·AI' },
   { id: 'pristine', name: '冰清玉洁', desc: '获胜且双方全场零犯规', icon: '🪶', cat: '高分·AI' },
-  { id: 'moon-ball', name: '白球永生', desc: '获胜且白球从未落袋', icon: '🌕', cat: '高分·AI' }
+  { id: 'moon-ball', name: '白球永生', desc: '获胜且白球从未落袋', icon: '🌕', cat: '高分·AI' },
+  { id: 'ton-400', name: '单杆四百', desc: '单杆得分达到 400', icon: '💠', cat: '高分·AI' },
+  { id: 'grand-3000', name: '三千分俱乐部', desc: '单局得分达到 3000', icon: '🗻', cat: '高分·AI' },
+  { id: 'crush', name: '绝对碾压', desc: '领先 500 分以上获胜', icon: '💣', cat: '高分·AI' },
+  { id: 'abyss', name: '深渊归来', desc: '落后 500 分以上翻盘获胜', icon: '🌊', cat: '高分·AI' }
 ]
 
 // 判定新解锁成就（未在 unlocked 集合中的）。totals 为记录本局前的累计值（已含本局）
@@ -62,6 +79,16 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('pvp-king', record.mode === 'pvp' && record.winner === 0)
   unlock('streak-3', totals.bestWinStreak >= 3)
   unlock('ai-slayer-20', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 20)
+  unlock('marshal', record.winner === 0 && totals.wins >= 25)
+  unlock('online-novice', totals.onlineGames >= 1)
+  // 联机记录落库时 mode 已转 pvp，onlineRole 的存在即联机标记。
+  // "本机获胜"：host 视角 winner=0；guest 视角 winner=1 且角色为 guest
+  const isOnline = record.onlineRole !== undefined
+  const onlineWin = isOnline && (record.winner === 0 || (record.onlineRole === 'guest' && record.winner === 1))
+  unlock('online-ace', onlineWin && totals.onlineWins >= 3)
+  unlock('pvp-duel', totals.pvpGames >= 1)
+  unlock('pvp-ace', record.mode === 'pvp' && record.winner === 0 && totals.pvpWins >= 5)
+  unlock('pot-century', totals.totalPots >= 100)
 
   // 技巧
   unlock('break-pot', record.breakPotted)
@@ -79,6 +106,13 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('break-hattrick', record.breakPottedCount >= 3)
   unlock('bank-eight', record.winner === 0 && record.eightViaRail)
   unlock('side-eight', record.winner === 0 && (record.eightPocketIdx === 4 || record.eightPocketIdx === 5))
+  unlock('shutout', record.winner !== null && record.pocketedCounts[1 - record.winner] === 0)
+  unlock('quad-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 4)
+  unlock('streak-5', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 5)
+  unlock('streak-7', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 7)
+  unlock('corner-eight', record.winner === 0 && record.eightPocketIdx >= 0 && record.eightPocketIdx <= 3)
+  unlock('double-bank', record.winner === 0 && record.eightRailCount >= 2)
+  unlock('triple-bank', record.maxRailBeforePot >= 3)
 
   // 高分与 AI
   unlock('grand', record.scores[0] >= 1000)
@@ -93,6 +127,10 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('grand-2000', record.scores[0] >= 2000)
   unlock('pristine', record.winner === 0 && record.fouls[0] + record.fouls[1] === 0)
   unlock('moon-ball', record.winner === 0 && record.cuePocketed[0] === 0)
+  unlock('ton-400', Math.max(record.bestShotScore[0], record.bestShotScore[1]) >= 400)
+  unlock('grand-3000', record.scores[0] >= 3000)
+  unlock('crush', record.winner === 0 && record.maxLead[0] >= 500)
+  unlock('abyss', record.winner === 0 && record.minLead[0] <= -500)
 
   return fresh
 }

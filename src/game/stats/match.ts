@@ -20,6 +20,8 @@ export interface MatchStats {
   potShots: [number, number]       // 双方各自进球杆数（每杆有己方球入袋计 1）
   eightPocketIdx: number           // 8 号进袋口索引（table.pockets 下标），未进为 -1
   eightViaRail: boolean            // 8 号进袋前本杆碰过库（翻袋判定）
+  eightRailCount: number           // 8 号进袋前本杆碰库次数（多库反弹判定）
+  maxRailBeforePot: number         // 本杆进袋球的最大碰库次数
 }
 
 export function emptyMatchStats(): MatchStats {
@@ -39,7 +41,9 @@ export function emptyMatchStats(): MatchStats {
     maxShotPots: [0, 0],
     potShots: [0, 0],
     eightPocketIdx: -1,
-    eightViaRail: false
+    eightViaRail: false,
+    eightRailCount: 0,
+    maxRailBeforePot: 0
   }
 }
 
@@ -68,6 +72,13 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   if (eightPocketed && outcome) {
     stats.eightPocketIdx = outcome.pocketedPockets?.[8] ?? -1
     stats.eightViaRail = outcome.railContactBallIds?.includes(8) ?? false
+    stats.eightRailCount = outcome.railContactCounts?.[8] ?? 0
+  }
+  // 多库反弹：进袋球的最大碰库次数（需 outcome：碰库计数只在事件流里）
+  if (outcome?.railContactCounts) {
+    for (const id of outcome.pocketedIds) {
+      stats.maxRailBeforePot = Math.max(stats.maxRailBeforePot, outcome.railContactCounts[id] ?? 0)
+    }
   }
 
   // 开球事件：break 阶段结束的那一杆。8 号进袋重摆时 pocketed 不更新（myPotted=0），
@@ -118,6 +129,9 @@ export interface MatchRecord {
   potShots: [number, number]
   eightPocketIdx: number
   eightViaRail: boolean
+  eightRailCount: number
+  maxRailBeforePot: number
+  onlineRole?: 'host' | 'guest'  // 联机模式本机角色（本机获胜判定：guest 视角 winner=1 也算胜）
 }
 
 // 局末构建记录；now 可注入（测试用），默认为本地时间字符串
@@ -125,7 +139,8 @@ export function buildMatchRecord(
   state: GameState,
   stats: MatchStats,
   settings: { mode: 'ai' | 'pvp'; difficulty?: 'easy' | 'medium' | 'hard' | null },
-  now = new Date().toLocaleString('zh-CN', { hour12: false })
+  now = new Date().toLocaleString('zh-CN', { hour12: false }),
+  onlineRole?: 'host' | 'guest'
 ): MatchRecord {
   const pocketedCounts: [number, number] = [0, 0]
   for (const id of state.pocketed) {
@@ -155,6 +170,9 @@ export function buildMatchRecord(
     maxShotPots: stats.maxShotPots,
     potShots: stats.potShots,
     eightPocketIdx: stats.eightPocketIdx,
-    eightViaRail: stats.eightViaRail
+    eightViaRail: stats.eightViaRail,
+    eightRailCount: stats.eightRailCount,
+    maxRailBeforePot: stats.maxRailBeforePot,
+    onlineRole
   }
 }

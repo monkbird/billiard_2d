@@ -161,8 +161,15 @@ export default function App() {
   useEffect(() => {
     if (gameState.phase !== 'game-over' || recordedRef.current) return
     recordedRef.current = true
-    // 联机对局对手同为人类：战绩按 pvp 口径计入（stats 层只识别 ai/pvp 两种模式）
-    const record = buildMatchRecord(gameState, statsRef.current, { ...settings, mode: settings.mode === 'online' ? 'pvp' : settings.mode })
+    // 联机对局对手同为人类：战绩按 pvp 口径计入（stats 层只识别 ai/pvp 两种模式）；
+    // onlineRole 记录本机角色（guest 视角获胜解锁联机胜场成就）
+    const record = buildMatchRecord(
+      gameState,
+      statsRef.current,
+      { ...settings, mode: settings.mode === 'online' ? 'pvp' : settings.mode },
+      undefined,
+      settings.mode === 'online' ? onlineRef.current?.role : undefined
+    )
     const { data } = applyRecord(loadStats(), record)
     saveStats(data)
   }, [gameState, settings])

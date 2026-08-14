@@ -561,18 +561,21 @@ export default function GameCanvas({ sim, controlMode, enabled, cueInHand, cueCo
       }
       if (wasActive && !sim.shotActive && shotFiredRef.current) {
         shotFiredRef.current = false
-        // 统计扩展：从事件流组装袋口索引与碰库球集合（8 号进袋方式/翻袋绝杀等成就判定）
+        // 统计扩展：从事件流组装袋口索引、碰库球集合与碰库次数（8 号进袋方式/翻袋/多库反弹成就判定）
         const pocketedPockets: Record<number, number> = {}
+        const railContactCounts: Record<number, number> = {}
         for (const e of sim.events) {
           if (e.type === 'pocket' && e.pocketIndex !== undefined) pocketedPockets[e.ballId] = e.pocketIndex
+          if (e.type === 'rail') railContactCounts[e.ballId] = (railContactCounts[e.ballId] ?? 0) + 1
         }
-        const railContactBallIds = sim.events.filter((e) => e.type === 'rail').map((e) => e.ballId)
+        const railContactBallIds = Object.keys(railContactCounts).map(Number)
         onShotResolved({
           firstContactId: sim.firstContactId,
           railContact: sim.anyRailContact,
           pocketedIds: sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId),
           pocketedPockets,
-          railContactBallIds
+          railContactBallIds,
+          railContactCounts
         })
       }
       ctx.clearRect(0, 0, W, H)
