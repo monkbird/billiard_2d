@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
 import { createTable } from '../table'
-import { BALL_RADIUS, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, CORNER_POCKET_R, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
 import { vDot, vNorm } from '../physics/vec'
 
@@ -35,8 +35,26 @@ describe('predictShot 正碰', () => {
     // 第一段沿 +x：反射点在内缩右边界 x = W - R = 886
     expect(pred.targetPath[1].x).toBeCloseTo(TABLE_W - BALL_RADIUS, 1)
     expect(pred.targetPath[1].y).toBeCloseTo(100, 1)
-    // 第二段反弹后沿 -x
-    expect(pred.targetPath[2].x).toBeCloseTo(BALL_RADIUS, 1)
+    // 第二段反弹后沿 -x，但摩擦逐段衰减（碰库 v≈1271 → 反射后余 1042，行程 ~736px），
+    // 在到达左库壁前停下——旧解析模型速度不随段衰减，误判为碰左库壁（x=13）
+    expect(pred.targetPath[2].x).toBeLessThan(pred.targetPath[1].x)
+    expect(pred.targetPath[2].x).toBeGreaterThan(BALL_RADIUS)
+    // 停点与引擎实际一致（同模型数值积分，容差 20px）——引擎先完成白球-目标球接触，
+    // 随即移除白球，排除其停在球路上造成的二次接触干扰
+    const sim = createSimulation([ball(0, 100, 100), ball(1, 200, 100)], table)
+    shoot(sim, { x: 1, y: 0 }, 1)
+    let contacted = false
+    for (let i = 0; i < 3000 && !isSettled(sim) && !contacted; i++) {
+      const before = sim.events.length
+      stepSimulation(sim, 1 / 60)
+      for (let e = before; e < sim.events.length; e++) {
+        if (sim.events[e].type === 'contact') contacted = true
+      }
+    }
+    expect(contacted).toBe(true)
+    sim.balls[0].inPlay = false
+    for (let i = 0; i < 3000 && !isSettled(sim); i++) stepSimulation(sim, 1 / 60)
+    expect(Math.abs(pred.targetPath[2].x - sim.balls[1].pos.x)).toBeLessThan(20)
     // 正碰：白球偏转线为空或极短
     expect(pred.cuePath.length).toBeLessThanOrEqual(2)
   })
@@ -53,8 +71,8 @@ describe('predictShot 正碰', () => {
     const pred = predictShot({ x: 450, y: 200 }, [], table, { x: 0, y: -1 }, 1)
     expect(Number.isFinite(pred.aimEnd.x)).toBe(true)
     expect(Number.isFinite(pred.aimEnd.y)).toBe(true)
-    // 袋口捕获圆（radius*0.9）交点：y ≈ -16 + 26*0.9 = 7.4，容差 3
-    expect(Math.abs(pred.aimEnd.y - (SIDE_POCKET_R * 0.9 - 16))).toBeLessThan(3)
+    // 袋口捕获圆（引擎捕获半径 SIDE_POCKET_R + BALL_RADIUS）交点：y ≈ -16 + 43 = 27，容差 3
+    expect(Math.abs(pred.aimEnd.y - (SIDE_POCKET_R + BALL_RADIUS - 16))).toBeLessThan(3)
   })
 
   it('切角 45°：目标球沿真实接触法线走出，白球偏转方向垂直于接触法线', () => {
@@ -99,17 +117,32 @@ describe('predictShot 进袋预测', () => {
     const cue = { x: 858 - n.x * 2 * BALL_RADIUS, y: 408 - n.y * 2 * BALL_RADIUS }
     const pred = predictShot(cue, [ball(1, 858, 408)], table, n, 0.8)
     expect(pred.targetPocket).not.toBeNull()
-    // 轨迹终点靠近袋心
+    // 轨迹终点即碰库点：球心距袋心 41 < 引擎捕获半径 43，预测标记进袋而不继续反射
     const last = pred.targetPath[pred.targetPath.length - 1]
     const distToPocket = Math.hypot(last.x - 916, last.y - 466)
-    expect(distToPocket).toBeLessThan(40)
+    expect(distToPocket).toBeLessThan(CORNER_POCKET_R + BALL_RADIUS + 1)
+    // 引擎实际也捕获该球（库壁碰撞子步后袋口捕获）
+    const sim = createSimulation([{ id: 0, pos: { ...cue }, vel: { x: 0, y: 0 }, radius: BALL_RADIUS, inPlay: true }, ball(1, 858, 408)], table)
+    shoot(sim, n, 0.8)
+    let pocketed = false
+    for (let i = 0; i < 600 && !isSettled(sim); i++) {
+      const before = sim.events.length
+      stepSimulation(sim, 1 / 60)
+      for (let e = before; e < sim.events.length; e++) {
+        if (sim.events[e].type === 'pocket' && sim.events[e].ballId === 1) pocketed = true
+      }
+    }
+    expect(pocketed).toBe(true)
   })
 })
 
 describe('tracePath 多段反弹', () => {
   it('三段后截断', () => {
-    const r = tracePath({ x: 100, y: 100 }, { x: 1, y: 0 }, 2400, table, 3)
-    expect(r.points.length).toBe(4) // 起点 + 3 段
+    // 数值积分按引擎同模型逐段衰减：直线 2400 碰右库壁后（v≈1298）反射仅余 1064，
+    // 未达左库壁即停（3 点）；用斜入射保证第 4 次碰库触发 maxSegments=3 截断。
+    // （旧解析模型速度不随段衰减，直线球能碰 3 次库——点数含义不同）
+    const r = tracePath({ x: 300, y: 300 }, { x: 0.55, y: -0.83 }, 2200, table, 3)
+    expect(r.points.length).toBe(5) // 起点 + 3 段 + 第 4 次碰库的截断点
     expect(r.pocket).toBeNull()
   })
 
@@ -175,5 +208,40 @@ describe('tracePath 角袋开口盲区', () => {
     expect(last.y).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
     expect(last.x).toBeGreaterThanOrEqual(BALL_RADIUS - 0.5)
     expect(last.x).toBeLessThanOrEqual(TABLE_W - BALL_RADIUS + 0.5)
+  })
+})
+
+describe('tracePath 自旋', () => {
+  it('拉杆轨迹：碰库后与引擎实际一致（容差 20px）', () => {
+    const dir = { x: 0.8, y: -0.6 }
+    const speed = 1800
+    const tip = { x: 0, y: -0.7 }
+    const sim = createSimulation([{ id: 0, pos: { x: 200, y: 400 }, vel: { x: 0, y: 0 }, radius: BALL_RADIUS, inPlay: true }], table)
+    shoot(sim, dir, speed / 2400, tip)
+    const actual: { x: number; y: number }[] = []
+    for (let i = 0; i < 3000 && !isSettled(sim); i++) {
+      const before = sim.events.length
+      stepSimulation(sim, 1 / 60)
+      for (let e = before; e < sim.events.length; e++) {
+        if (sim.events[e].type === 'rail') actual.push({ ...sim.balls[0].pos })
+      }
+    }
+    const pred = tracePath({ x: 200, y: 400 }, dir, speed, table, 4, { z: 0, f: -0.7 * speed * 1 })
+    expect(actual.length).toBeGreaterThanOrEqual(1)
+    // 第一次碰库点与预测第一段终点一致
+    expect(Math.hypot(pred.points[1].x - actual[0].x, pred.points[1].y - actual[0].y)).toBeLessThan(20)
+  })
+
+  it('拉杆回头：过零接管后回拉，停点与引擎实际一致（容差 20px）', () => {
+    // 速度恰落滑动段离散零点（v=SLIDE_DECEL·h=25）且余强后旋 f=−500：解析模型在此停球
+    // （滚 9px 即止），数值积分须过零接管（nv=−1e-3）由摩擦反向拖回——与引擎 5d75bd8 一致
+    const start = { x: 150, y: 225 }
+    const sim = createSimulation([{ id: 0, pos: { ...start }, vel: { x: 25, y: 0 }, radius: BALL_RADIUS, inPlay: true, spin: { z: 0, f: -500 } }], table)
+    for (let i = 0; i < 3000 && !isSettled(sim); i++) stepSimulation(sim, 1 / 60)
+    const pred = tracePath(start, { x: 1, y: 0 }, 25, table, 3, { z: 0, f: -500 })
+    // 回拉发生：停点明显在起点左侧（无自旋时只滚 9px）
+    expect(pred.points[1].x).toBeLessThan(100)
+    // 回拉终点与引擎实际一致
+    expect(Math.abs(pred.points[pred.points.length - 1].x - sim.balls[0].pos.x)).toBeLessThan(20)
   })
 })

@@ -1,5 +1,8 @@
-import { FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL } from '../physics/constants'
-import { rayCircleHit, raySegmentIntersect, vAdd, vDist, vDot, vLen, vNorm, vScale, vSub } from '../physics/vec'
+import {
+  FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL,
+  SLIDE_DECEL, SPIN_DECAY, SUBSTEP_DT, RAIL_SPIN_K, RAIL_SLIDE
+} from '../physics/constants'
+import { rayCircleHit, raySegmentIntersect, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 import type { Ball } from '../types'
 import type { Pocket, Rail, TableGeom } from '../table'
@@ -64,91 +67,159 @@ function offsetRails(table: TableGeom): Rail[] {
   })
 }
 
+// 数值积分（与引擎 substep 同模型）：滑动→滚动摩擦含过零接管、侧旋衰减、库壁反射 + 侧旋 pull。
+// 步长取引擎子步 SUBSTEP_DT，保证预测与引擎实际轨迹在离散层面逐项一致。
 export function tracePath(
   start: Vec2,
   dir: Vec2,
   speed: number,
   table: TableGeom,
-  maxSegments: number
+  maxSegments: number,
+  spin?: { z: number; f: number }
 ): TraceResult {
   const points: Vec2[] = [start]
   const rails = offsetRails(table)
   let pos = start
-  let d = dir
+  let d = vNorm(dir)
   let v = speed
-  for (let seg = 0; seg < maxSegments && v >= MIN_STOP_SPEED; seg++) {
-    const L = (v - MIN_STOP_SPEED) / FRICTION_K
-    // 袋口截断
+  let s = spin ? { z: spin.z, f: spin.f } : undefined
+  let segs = 0
+  const h = SUBSTEP_DT
+  const R = table.ballRadius
+  const minX = table.bounds.x + R
+  const maxX = table.bounds.x + table.bounds.w - R
+  const minY = table.bounds.y + R
+  const maxY = table.bounds.y + table.bounds.h - R
+  for (let total = 0; total < 40000; total++) {
+    // 摩擦（与引擎 substep 同公式）：接触点滑速 vc = v − f
+    if (s) {
+      const vc = v - s.f
+      if (Math.abs(vc) > 1) {
+        // 滑动段：常数减速度同时作用于线速度与前后旋（趋近滚动）
+        const sd = Math.sign(vc)
+        const dv = Math.min(SLIDE_DECEL * h, Math.abs(vc) / 3.5)
+        const nv0 = v - dv * sd
+        // 过零接管（同引擎）：速度恰落离散零点且余强后旋时，以微小反向速度继续滑动，
+        // 由下一子步摩擦反向加速——拉杆回头（若此处停球抹旋，拉杆即退化为停球）
+        const nv = Math.abs(nv0) < 1e-6 ? -1e-3 : nv0
+        s.f += (dv * sd) * 2.5
+        if (nv < 0) {
+          // 线速度越过 0 反向：方向翻转、自旋相对新运动方向取反（世界系角速度不变）
+          d = vScale(d, -1)
+          v = -nv
+          s.f = -s.f
+        } else {
+          v = nv
+        }
+      } else {
+        // 滚动段：指数衰减，f 跟随 v
+        const k = Math.exp(-FRICTION_K * h)
+        v *= k
+        s.f = v
+      }
+      // 侧旋独立衰减
+      s.z *= Math.exp(-SPIN_DECAY * h)
+    } else {
+      v *= Math.exp(-FRICTION_K * h)
+    }
+    // 停球判定（与引擎 isSettled 一致）：强前后旋时线速度为零并不停——拉杆回头需继续回拉
+    if (v < MIN_STOP_SPEED && (!s || Math.abs(s.f) < MIN_STOP_SPEED)) {
+      points.push(pos)
+      break
+    }
+    const step = v * h
+    // 袋口截断（捕获半径 = 引擎的 p.radius + R）：入口交点在本子步内则截断
     let tPocket = Infinity
     let hitPocket: Pocket | null = null
     for (const p of table.pockets) {
-      const t = rayCircleHit(pos, d, p.pos, p.radius * 0.9)
+      const t = rayCircleHit(pos, d, p.pos, p.radius + R)
       if (t !== null && t < tPocket) {
         tPocket = t
         hitPocket = p
       }
     }
-    // 库壁截断
+    // 库壁截断（射线与内缩 rails 的交点；t=0 自交点跳过，避免原地振荡）
     let tRail = Infinity
+    let railHit: { q: Vec2; n: Vec2 } | null = null
     for (const rail of rails) {
       const t = raySegmentIntersect(pos, d, rail.a, rail.b)
-      // 段起点位于刚反弹过的库壁上（t=0 自交点），射线正离开该库壁，需跳过以免原地振荡
-      if (t !== null && t > 1e-6 && t < tRail) tRail = t
-    }
-    // 角袋开口盲区兜底：轨迹穿过角袋 L 形开口（无库壁命中、无袋口截断）时，
-    // 用完整内缩矩形截断——与物理引擎的位置钳制语义一致（球贴边停住，不反弹）
-    let tRect = Infinity
-    if (!Number.isFinite(tRail) && !Number.isFinite(tPocket)) {
-      const R = table.ballRadius
-      const minX = table.bounds.x + R
-      const maxX = table.bounds.x + table.bounds.w - R
-      const minY = table.bounds.y + R
-      const maxY = table.bounds.y + table.bounds.h - R
-      const rectEdges: Rail[] = [
-        { a: { x: minX, y: minY }, b: { x: maxX, y: minY } },
-        { a: { x: minX, y: maxY }, b: { x: maxX, y: maxY } },
-        { a: { x: minX, y: minY }, b: { x: minX, y: maxY } },
-        { a: { x: maxX, y: minY }, b: { x: maxX, y: maxY } }
-      ]
-      for (const e of rectEdges) {
-        const t = raySegmentIntersect(pos, d, e.a, e.b)
-        if (t !== null && t > 1e-6 && t < tRect) tRect = t
+      if (t !== null && t > 1e-9 && t < tRail) {
+        tRail = t
+        railHit = {
+          q: vAdd(pos, vScale(d, t)),
+          n: vNorm({ x: -(rail.b.y - rail.a.y), y: rail.b.x - rail.a.x })
+        }
       }
     }
-    const tEnd = Math.min(tPocket, tRail, tRect, L)
-    const stop = vAdd(pos, vScale(d, tEnd))
-    points.push(stop)
-    if (tPocket <= tRail && tPocket < L) {
-      return { points, pocket: hitPocket }
-    }
-    if (tRail < L) {
-      pos = stop
-      const refl = reflectAtRail(stop, d, rails)
-      d = refl.dir
-      v *= refl.scale
-      continue
-    }
-    break
-  }
-  return { points, pocket: null }
-}
-
-// 引擎等效反射：碰库时 v' = v − (1+e)(v·n)n——切向分量保留、法向分量 ×(−e) 反转，
-// 恢复系数只衰减法向，因此反射角 ≠ 入射角（方向更贴库壁）。
-// 旧镜面模型（法向完全反转 + 整体 ×e）在斜入射下方向系统性偏差，多段反弹被逐段放大。
-// 返回反射方向与速度缩放；容差内命中多条 rail 时取第一条
-function reflectAtRail(stop: Vec2, d: Vec2, rails: Rail[]): { dir: Vec2; scale: number } {
-  for (const rail of rails) {
-    const t1 = raySegmentIntersect(stop, d, rail.a, rail.b)
-    if (t1 !== null && t1 < 1e-6) {
-      const ab = vSub(rail.b, rail.a)
-      const n = vNorm({ x: -ab.y, y: ab.x })
+    const tHit = Math.min(tPocket, tRail)
+    if (tHit <= step) {
+      if (tPocket <= tRail) {
+        // 进袋：截断在袋口捕获圆入口
+        points.push(vAdd(pos, vScale(d, tPocket)))
+        return { points, pocket: hitPocket }
+      }
+      // 碰库：段计数 + 反射 + 库壁侧旋（与引擎等效公式）
+      // 袋口捕获优先于反射（引擎子步顺序：库壁碰撞 → 袋口捕获，捕获半径 p.radius+R）：
+      // 角袋吻等场景碰库点恰落在捕获圆内（如球心距袋心 41 < 43），预测须标记进袋而非反射出界
+      for (const p of table.pockets) {
+        if (vDist(railHit!.q, p.pos) < p.radius + R) {
+          points.push(railHit!.q)
+          return { points, pocket: p }
+        }
+      }
+      segs++
+      if (segs > maxSegments) {
+        points.push(railHit!.q)
+        break
+      }
+      const n = railHit!.n
+      // 反射：v' = v − (1+e)(v·n)n——切向保留、法向 ×(−e) 反转，方向缩放即速度衰减
       const dRefl = vSub(d, vScale(n, vDot(d, n) * (1 + RESTITUTION_RAIL)))
       const scale = vLen(dRefl)
-      return { dir: vScale(dRefl, 1 / scale), scale }
+      d = vScale(dRefl, 1 / scale)
+      v *= scale
+      if (s) {
+        // 侧旋：切向 ×(1−RAIL_SLIDE) + 旋转方向 pull=RAIL_SPIN_K·z；z/f 同引擎衰减
+        const vel = vScale(d, v)
+        const vt = vSub(vel, vScale(n, vDot(vel, n)))
+        const vtLen = vLen(vt)
+        if (vtLen > 1e-9) {
+          const pull = RAIL_SPIN_K * s.z
+          const newVel = vAdd(vSub(vel, vScale(vt, RAIL_SLIDE)), vScale(vt, pull / vtLen))
+          const nv = vLen(newVel)
+          if (nv > 1e-9) {
+            d = vScale(newVel, 1 / nv)
+            v = nv
+          }
+        }
+        s.z *= 1 - RAIL_SLIDE
+        s.f *= 1 - RAIL_SLIDE
+      }
+      pos = railHit!.q
+      points.push(pos)
+      continue
+    }
+    pos = vAdd(pos, vScale(d, step))
+    // 角袋开口盲区兜底（沿用旧几何语义）：越过内缩矩形即截断并钳制在边界——
+    // 与物理引擎的位置钳制一致（球贴边停住，不反弹）
+    if (pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY) {
+      pos = {
+        x: vClamp(pos.x, minX, maxX),
+        y: vClamp(pos.y, minY, maxY)
+      }
+      // 角袋盲区出界钳制：钳制点若落在袋口捕获圆内（引擎捕获半径 p.radius+R，
+      // 引擎对出界球先钳制再捕获）则标记进袋
+      for (const p of table.pockets) {
+        if (vDist(pos, p.pos) < p.radius + R) {
+          points.push(pos)
+          return { points, pocket: p }
+        }
+      }
+      points.push(pos)
+      break
     }
   }
-  return { dir: d, scale: 1 }
+  return { points, pocket: null }
 }
 
 export function predictShot(
@@ -157,7 +228,8 @@ export function predictShot(
   table: TableGeom,
   dir: Vec2,
   power: number,
-  maxSegments = 3
+  maxSegments = 3,
+  cueSpin?: { z: number; f: number }
 ): PredictionResult {
   const d = vNorm(dir)
   const result: PredictionResult = {
@@ -177,7 +249,7 @@ export function predictShot(
       if (t !== null && t < tEnd) tEnd = t
     }
     for (const p of table.pockets) {
-      const t = rayCircleHit(cuePos, d, p.pos, p.radius * 0.9)
+      const t = rayCircleHit(cuePos, d, p.pos, p.radius + table.ballRadius)
       if (t !== null && t < tEnd) tEnd = t
     }
     // 兜底：射线既无袋口也无库壁交点（理论不可能），clamp 到球桌对角线长度量级
@@ -203,7 +275,9 @@ export function predictShot(
   result.targetPath = tp.points
   result.targetPocket = tp.pocket
   if (cueRemainSpeed >= MIN_STOP_SPEED * 1.5) {
-    const cp = tracePath(hit.hitPoint, vScale(cueRemain, 1 / cueRemainSpeed), cueRemainSpeed, table, Math.max(1, maxSegments - 1))
+    // 白球走位带自旋：传入击球点偏移产生的初始 spin（调用方在触球后仍保有残余自旋时传入），
+    // 拉杆回头/推杆跟进/塞球弯曲均由此数值积分呈现
+    const cp = tracePath(hit.hitPoint, vScale(cueRemain, 1 / cueRemainSpeed), cueRemainSpeed, table, Math.max(1, maxSegments - 1), cueSpin)
     result.cuePath = cp.points
   }
   return result
