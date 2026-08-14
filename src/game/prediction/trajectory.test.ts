@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { firstCollisionBall, predictShot, tracePath } from './trajectory'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
 import { createTable } from '../table'
-import { BALL_RADIUS, CORNER_POCKET_R, K_SIDE, K_TIP_LOSS, MAX_SHOT_SPEED, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
+import { BALL_RADIUS, CORNER_POCKET_R, K_ROLL, K_SIDE, K_TIP_LOSS, MAX_SHOT_SPEED, RESTITUTION_RAIL, SIDE_POCKET_R, TABLE_H, TABLE_W } from '../physics/constants'
 import type { Ball } from '../types'
 import { vDot, vNorm, vSub } from '../physics/vec'
 
@@ -270,5 +270,65 @@ describe('tracePath 自旋', () => {
     const seg2 = vNorm(vSub(pred.points[2], pred.points[1]))
     const dot = vDot(seg2, railDir!)
     expect((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI).toBeLessThan(3)
+  })
+})
+
+describe('predictShot 接近段自旋积分（I-1）', () => {
+  // 复现 I-1 实测：0.5 力满低杆、接近 200px 时引擎真实残余 f 已翻转为正（前滚，实测 ≈+315），
+  // 旧预测把击球瞬间初始 spin（f=−840）直接当触球时刻残余 spin 传给 tracePath，白球走位
+  // 显示拉杆回头——与真实效果方向性背离。修复后 predictShot 内部把初始 spin 积分到触球时刻，
+  // 白球走位应与引擎一致（前滚而非拉杆回头）。cueSpin 语义 = 击球瞬间初始 spin。
+  it('切角 45°：预测白球走位前滚，与引擎接触后速度方向一致且不拉杆回头', () => {
+    const off = 2 * BALL_RADIUS * Math.sin(Math.PI / 4)
+    const cuePos = { x: 100, y: 225 }
+    const target = ball(1, 326, 225 + off) // aimDist ≈ 207.6 ≈ 200px 接近
+    const dir = { x: 1, y: 0 }
+    const power = 0.5
+    const tip = { x: 0, y: -0.7 }
+    const v0 = power * MAX_SHOT_SPEED
+
+    // 引擎实测：触球时刻残余自旋已翻转为前滚（f>0），接触后白球速度沿偏转方向
+    const sim = createSimulation([ball(0, cuePos.x, cuePos.y), { ...target }], table)
+    shoot(sim, dir, power, tip)
+    for (let i = 0; i < 600 && sim.firstContactId === null; i++) stepSimulation(sim, 1 / 240)
+    expect(sim.firstContactId).toBe(1)
+    expect(sim.balls[0].spin!.f).toBeGreaterThan(0) // 残余自旋前滚，非拉杆
+    const engineDir = vNorm(sim.balls[0].vel)
+
+    // 预测：cueSpin = 击球瞬间初始 spin（GameCanvas 以 tipToSpin 传入）
+    const pred = predictShot(cuePos, [target], table, dir, power, 3, { z: K_SIDE * tip.x * v0, f: K_ROLL * tip.y * v0 })
+    expect(pred.cuePath.length).toBeGreaterThan(1)
+    const predDir = vNorm(vSub(pred.cuePath[1], pred.cuePath[0]))
+    // 白球走位方向与引擎接触后速度方向一致（容差 5°）
+    const dot = vDot(predDir, engineDir)
+    expect((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI).toBeLessThan(5)
+    // 前滚：白球沿偏转方向净前进、不发生反转——旧模型（初始 spin 当残余）在此反转回拉
+    const lastDir = vNorm(vSub(pred.cuePath[pred.cuePath.length - 1], pred.cuePath[pred.cuePath.length - 2]))
+    expect(vDot(lastDir, predDir)).toBeGreaterThan(0.9)
+    expect(vDot(predDir, dir)).toBeGreaterThan(0)
+  })
+
+  it('正碰：残余前滚自旋计入走位阈值，白球显示跟出而非拉杆回头', () => {
+    // 正碰 0.5 力满低杆 200px：触球后线速度仅 ≈11（< 原 18 阈值），但残余 f≈+315 前滚——
+    // 引擎 isSettled 以 |f|<12 判定，白球被自旋继续推前（接触后 vel.x>0）。预测阈值须计入
+    // 残余 |f|，否则 cuePath 为空（显示停在目标球处）；旧模型线速度恰过阈值则立即反转
+    // （第一段方向 = −d，拉杆回头）——两种旧行为都与引擎跟出方向性背离
+    const cuePos = { x: 100, y: 225 }
+    const target = ball(1, 326, 225) // 正碰，aimDist = 200
+    const dir = { x: 1, y: 0 }
+    const power = 0.5
+    const tip = { x: 0, y: -0.7 }
+
+    const sim = createSimulation([ball(0, cuePos.x, cuePos.y), { ...target }], table)
+    shoot(sim, dir, power, tip)
+    for (let i = 0; i < 600 && sim.firstContactId === null; i++) stepSimulation(sim, 1 / 240)
+    expect(sim.firstContactId).toBe(1)
+    expect(sim.balls[0].vel.x).toBeGreaterThan(0) // 引擎实测：接触后白球向前跟出
+    expect(sim.balls[0].spin!.f).toBeGreaterThan(0)
+
+    const pred = predictShot(cuePos, [target], table, dir, power, 3, { z: 0, f: K_ROLL * tip.y * power * MAX_SHOT_SPEED })
+    expect(pred.cuePath.length).toBeGreaterThan(1)
+    const firstDir = vNorm(vSub(pred.cuePath[1], pred.cuePath[0]))
+    expect(vDot(firstDir, dir)).toBeGreaterThan(0.9) // 第一段沿 +x（前滚跟出）
   })
 })
