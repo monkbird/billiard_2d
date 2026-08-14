@@ -51,7 +51,8 @@ export type GameState = BaseGameState & (
   | { rule: 'straight';  scores: [number, number]; target: number; breakBallId: number | null;
       called: { ballId: number; pocket: number } | null }
   | { rule: 'onepocket'; scores: [number, number]; pockets: [number | null, number | null];
-      ballsToWin: [number, number]; pocketedBy: [number[], number[]]; spotFromPocket: boolean }
+      ballsToWin: [number, number]; pocketedBy: [number[], number[]]; spotFromPocket: boolean;
+      spotPending: number[] /*开球进球/拿球复位的待摆回球*/ }
 )
 
 export interface RuleModule<S extends GameState> {
@@ -375,13 +376,16 @@ function triangle(apexX: number, apexY: number, count: number): Vec2[] {
 ```
 - **nineball 菱形**:5 排 [1,2,2,2,2]?菱形 1-9:行数 [1,2,3,2,1],1 号顶点朝开球端(x 递减方向,同八球),9 号中心:第 3 排中点。行 i 的 x = footSpot.x - i*dy(同八球方向),9 号在行 2 中间位。
 - **tenball 三角**:10 球 4 排 [1,2,3,4],10 号中心 = 第 3 排中间?10 号放第 3 排中间位(即 (row2, idx1)),1 号顶点。
-- **snooker**:常量点位(初始值,渲染后微调):
+- **snooker**(点位几何已按评审修正,红堆在粉球与黑球之间向顶库展开):
 ```ts
 const SN_POTS = { yellow: { x: 225, y: 390 }, green: { x: 225, y: 60 }, brown: { x: 225, y: 225 },
-                  blue: { x: 450, y: 225 }, pink: { x: 675, y: 225 }, black: { x: 720, y: 225 } }
-// 红三角:顶点(1 球排)在 (636, 225),5 排向开球端延伸(x 递减),同八球 spacing
+                  blue: { x: 450, y: 225 }, pink: { x: 675, y: 225 }, black: { x: 780, y: 225 } }
+// 布局(开球端→顶库,x 递增):棕(225) → 蓝(450) → 粉(675) → 红三角顶点(645,紧贴粉球开球端侧,
+// 尖朝粉球/开球端) → 5 排向顶库(x 增大)展开(645, 667.7, 690.4, 713.1, 735.8) → 黑(780)
+// spacing=26.2,dy=spacing*sin60≈22.69;顶点与粉球距离 30px、最后排与黑球距离 44px,均 > 球径×2
 // 彩球 id:16 黄、17 绿、18 棕、19 蓝、20 粉、21 黑
 ```
+- **straight/onepocket**:三角同八球,白球在 `headString` 后(headSpot 位置)。
 - **straight/onepocket**:三角同八球,白球在 `headString` 后(headSpot 位置)。
 - 八球分支:现有逻辑原样平移(含 RACK_ORDER)。
 
@@ -443,7 +447,8 @@ Expected: FAIL(RULES 未导出 snooker / ballStyle 不存在)
 - [ ] **Step 3: 实现**
 
 - `textures.ts`:`buildBallTexture(style: BallAppearance, id: number)` 接受外观参数,`fillBase` 改为基于 style(基色/stripe 由 style 决定);斯诺克彩球 `hexRgb` 常量 `SN_COLORS: Record<number, string> = { 16:'#f5cd1e', 17:'#1e9e3a', 18:'#8b5a2b', 19:'#1e5fe0', 20:'#f078b8', 21:'#1a1a1a' }`(16 黄、17 绿、18 棕、19 蓝、20 粉、21 黑)
-- 缓存:`getBallTextures(rule)` 按 `rule` 生成(内部 map 缓存 `Record<Rule, BallTexture[]>`);八球分支 id 0-15,斯诺克分支 id 0-21(白球 + 1-15 红 + 16-21 彩)
+- **斯诺克 ballStyle 分支(关键,防红球落入美式色表)**:`rule === 'snooker'` 时,`id 1..15` **强制统一纯红 `[200, 32, 32]`**(不得查 BALL_COLOR[id]),`badge: false`;`id 16..21` 用 SN_COLORS,`badge: false`;`id 0` 白球。各玩法 `ballStyle` 由 `RULES[rule].ballStyle(id)` 分发(snooker.ts 内实现该分支,textures.ts 只消费外观对象,不感知 rule)
+- 缓存(评审修正:预热防切换卡顿):`getBallTextures(rule)` 按 `rule` 生成,内部 map 缓存 `Record<Rule, BallTexture[]>`;**应用启动时一次性预热全部 6 种玩法纹理**(`GameCanvas` 模块顶层或 App 挂载时对 `RULES` 六种 rule 各调一次 `getBallTextures`),运行期按 rule 取引用,避免玩法切换瞬间生成 22 张离屏纹理(斯诺克)导致帧率骤降;八球分支 id 0-15,斯诺克分支 id 0-21(白球 + 1-15 红 + 16-21 彩)
 - GameCanvas.tsx:159 改为 `getBallTextures(ruleRef.current)`;GameCanvas 需接收 `rule` prop(从 App 传入,阶段 0 已传?没有——App 传 `rule={gameState.rule}`)
 
 - [ ] **Step 4: 跑测试 + 构建**
@@ -583,6 +588,11 @@ it('开球犯规(白球进袋)对方任意位置自由球', () => {
   expect(n.phase).toBe('free-ball')
   expect(n.currentPlayer).toBe(1)
 })
+it('开球洗袋后的自由球约束为任意位置(非开球线后)', () => {
+  const g = createGame('ai')
+  const n = applyShot(g, { firstContactId: 1, railContact: true, pocketedIds: [0] })
+  expect(placeCueConstraint(n)).toBe('free')
+})
 it('confirmCuePlaced 从 free-ball 进入 play', () => {
   const g = { ...createGame('ai'), phase: 'free-ball' as const, currentPlayer: 1 as 0 | 1 }
   expect(confirmCuePlaced(g).phase).toBe('play')
@@ -662,7 +672,14 @@ export function applyShot(state: NineBallState, o: ShotOutcome): NineBallState {
            message: '换对方击球', onBreak: false }
 }
 ```
-其余接口:confirmCuePlaced(同八球)、rackBalls(转发 `rackBalls(table, 'nineball')`)、ballStyle(1-9 号:九球无花色,全色带号码——`stripe: false, badge: true`)、placeCueConstraint(break→'behind-head-string',free-ball→'free',play→'free')。
+其余接口:confirmCuePlaced(同八球)、rackBalls(转发 `rackBalls(table, 'nineball')`)、ballStyle(1-9 号:九球无花色,全色带号码——`stripe: false, badge: true`)、placeCueConstraint——**实现顺序:free-ball 优先于 break 判断**(开球洗袋犯规后 phase 为 'free-ball',必须返回 'free' 任意位置,不能因 onBreak 残留返回 'behind-head-string'):
+```ts
+export function placeCueConstraint(state: NineBallState): 'behind-head-string' | 'free' {
+  if (state.phase === 'free-ball') return 'free'   // 犯规后任意位置(含开球洗袋)
+  if (state.phase === 'break') return 'behind-head-string'
+  return 'free'
+}
+```
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -788,6 +805,13 @@ it('开球进 10 号:重摆重开,不判胜', () => {
   expect(n.phase).toBe('break')
   expect(n.winner).toBeNull()
 })
+it('开球进球合法续杆(Open Break 无需叫袋,called 为 null 不误判 Loss of turn)', () => {
+  const g = createGame('ai')
+  const n = applyShot(g, { firstContactId: 1, railContact: true, pocketedIds: [3], called: undefined })
+  expect(n.phase).toBe('play')
+  expect(n.currentPlayer).toBe(0)
+  expect(n.scores[0]).toBe(3)
+})
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -806,7 +830,8 @@ const legalPocket = called !== null && o.pocketedIds.filter((id) => id !== 0 && 
 // Loss of turn 判定(非犯规):进了非声明球或声明球进错袋 → 换人
 ```
 完整逻辑:
-- `called === null`(未声明,规则层防御——UI 禁止此情况):视为 Loss of turn,message 提示"未声明目标球"
+- **break 阶段跳过 called 校验**(开球 Open Break 无需叫袋,进球合法续杆):`if (state.phase !== 'break' && called === null) Loss of turn`
+- `called === null`(play 阶段未声明,规则层防御——UI 禁止此情况):视为 Loss of turn,message 提示"未声明目标球"
 - 进球匹配声明且袋口匹配(`pocketedPockets?.[ballId] === called.pocket`)→ 继续击球
 - 进球但不匹配声明 → Loss of turn:球留袋、换人、不犯规
 - 10 号进袋(且是顺序目标+按声明)→ 获胜;开球阶段进 10 → needsRerack
@@ -857,21 +882,34 @@ Expected: FAIL(tenball undefined)
 
 - `index.ts`:登记 tenball
 - `GameCanvas.tsx`:接收 `rule` prop;当 `rule === 'tenball' && phase === 'play'` 时启用袋口交互——鼠标靠近袋口(距离 < 袋半径+20)高亮袋口,点击触发 `onCallShot({ ballId: legalTargets(gameState)[0], pocket: pocketIndex })`;再次点击同袋取消(或点其他袋改);已声明袋口绘制标记(袋口圈变色)
-- `App.tsx`:
+- `App.tsx`(统一用 ref 传递本杆 call,消除 React setState 异步时序对结算的影响——评审修正):
 ```ts
+const currentShotCallRef = useRef<{ ballId: number; pocket: number } | null>(null)
 const onCallShot = useCallback((call: { ballId: number; pocket: number } | null) => {
-  setGameState((prev) => prev.rule === 'tenball' ? { ...prev, called: call } : prev)
+  setGameState((prev) => prev.rule === 'tenball' || prev.rule === 'straight' ? { ...prev, called: call } : prev)
 }, [])
 const onFire = useCallback((dir, power, tip?, call?) => {
+  if (call) currentShotCallRef.current = call // 击球瞬间从 UI 声明捕获,与 React 时序解耦
   if (onlineRef.current?.role === 'guest') {
     onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip, call })
   }
-  // host/单机:shot 前将 called 并入本次结算——在 onShotResolved 里用 gameStateRef.current.called 合成 outcome.called
 }, [])
 ```
-`onShotResolved` 中:`RULES[prev.rule].applyShot(prev, { ...outcome, called: prev.rule === 'tenball' ? prev.called : undefined })`,结算后清 `called: null`
+`onShotResolved` 中(取 ref 后清空,不依赖 gameStateRef.called):
+```ts
+const call = currentShotCallRef.current
+currentShotCallRef.current = null
+const next = RULES[prev.rule].applyShot(prev, {
+  ...outcome,
+  called: prev.rule === 'tenball' || prev.rule === 'straight' ? call : undefined
+})
+// 击球后清 UI 声明(续杆时玩家重新叫袋)
+setGameState((p) => (p.rule === 'tenball' || p.rule === 'straight') && p.phase !== 'game-over' ? { ...p, called: null } : p)
+```
+本地 AI 击球(阶段 7)同样在 shoot 前写 `currentShotCallRef.current = shot.call`;规则层 applyShot 消费 called 后返回状态不含 called(续杆时 UI 重新声明)
 - 输入守卫:`inputEnabled` 对 tenball 加条件——`phase === 'play' && rule === 'tenball' && gameState.called === null` 时禁击球,HUD 显示"请先点击袋口声明目标袋"(在 GameCanvas 击球回调处拦截并播提示音,或 HUD message;选简单:HUD 顶部提示条)
 - `HUD.tsx`:rule === 'tenball' 时显示"叫:3 号 → 右上袋"(pocket 下标 → 方位名映射:`0 左上/1 右上/2 左下/3 右下/4 上中/5 下中`——按 table.pockets 顺序:0,1 顶库两角?见 table.ts pockets 顺序:[左上角, 右上角, 左下角, 右下角, 上中, 下中]。映射 `{ 0:'左上', 1:'右上', 2:'左下', 3:'右下', 4:'上中', 5:'下中' }`)
+- **HUD 比分渲染统一按 rule 分发(评审修正:八球 scores 契约保护)**——八球 scores 为街机大额积分(如 1200,含连杆/反弹奖励),其余玩法为正规分(7:0、57:45),禁止跨玩法套用同一格式化:八球显示现有大额积分样式;9/10球显示局内积分;斯诺克真实比分;14.1 显示 `scores[0] / 150` 进度;一袋球显示 `scores[0] / 8`(允许负分显示)。新增渲染分支集中在 HUD 一个函数 `formatScore(gameState)`,各玩法测试可单测该函数
 
 - [ ] **Step 4: 手动验证 + 测试**
 
@@ -994,12 +1032,19 @@ it('未碰库且无进球犯规', () => {
   const n = applyShot(play, { firstContactId: 3, railContact: false, pocketedIds: [], called: C(3, 0) })
   expect(n.phase).toBe('free-ball')
 })
-it('打进 14 颗后触发重摆,破坏球=最后进袋前的剩余球', () => {
-  const near = { ...play, pocketed: [1,2,3,4,5,6,7,8,9,10,11,12,13,14] } as GameState
-  const n = applyShot(near, { firstContactId: 15, railContact: true, pocketedIds: [15], called: C(15, 0) })
+it('打进第 14 颗(台面剩 2 颗时进 1 颗)触发重摆,破坏球=台面剩余那颗', () => {
+  const near = { ...play, pocketed: [1,2,3,4,5,6,7,8,9,10,11,12,13] } as GameState
+  const n = applyShot(near, { firstContactId: 14, railContact: true, pocketedIds: [14], called: C(14, 0) })
   expect(n.needsRerack).toBe(true)
-  expect(n.breakBallId).toBe(15)
-  expect(n.pocketed).toHaveLength(14) // 15 号进袋后台上 14 颗,重摆后恢复 15 颗在台
+  expect(n.breakBallId).toBe(15) // 破坏球未进袋,留原位
+  expect(n.pocketed).toEqual([]) // 重摆后清空,与台面 15 颗在台一致
+})
+it('一杆同时打进最后两颗(14+15)→ 破坏球(最后进袋者)复位 footSpot,其余 14 颗重摆', () => {
+  const near = { ...play, pocketed: [1,2,3,4,5,6,7,8,9,10,11,12,13] } as GameState
+  const n = applyShot(near, { firstContactId: 14, railContact: true, pocketedIds: [14, 15], called: C(14, 0) })
+  expect(n.needsRerack).toBe(true)
+  expect(n.breakBallId).toBe(15) // 台面全空 → 破坏球 15 由 App 复位到 footSpot
+  expect(n.pocketed).toEqual([])
 })
 it('达到 150 分获胜', () => {
   const near = { ...play, scores: [149, 0] } as GameState
@@ -1040,7 +1085,14 @@ export function rerackLayout(table: { ballRadius: number }): Vec2[] {
   // 返回逐排坐标,顶点(第 1 排)留空;破坏球放原位
 }
 ```
-- 重摆标记:进第 15 颗(= 台面仅剩白球 + 0 颗时?判定:`pocketedOthers.length + state.pocketed.length >= 14` 且进袋后台上球数 ≤ 1):`needsRerack: true, breakBallId: 15 - 最后在台球`(即 `legalTargets` 在进袋前的唯一在台球 id——实现:`const onTableBefore = legalTargets(state); const breakId = onTableBefore.find((id) => !o.pocketedIds.includes(id))`;若 breakId 为空(全进完,一杆清 15 颗)→ breakId = 最后一个进袋的球,重摆 14 颗 + 该球占顶点?这种极端情况:重摆 15 颗标准三角(无破坏球)。
+- **重摆时机(已按评审修正)**:当本杆进袋后 `state.pocketed.length + 非白球进球数 === 14`(打进第 14 颗,台面恰好剩 1 颗未进)时触发:
+```ts
+const onTableBefore = legalTargets(state)
+const breakId = onTableBefore.find((id) => !o.pocketedIds.includes(id)) ?? null
+needsRerack = true; breakBallId = breakId; pocketed = [] // 重摆后清空,与台面物理一致;scores 保留
+```
+- **极端情形(一杆双进清台)**:第 14、15 颗同杆进袋(台面全空)→ breakId 为 null,此时 `breakBallId = o.pocketedIds 末位`(15),App 层将破坏球 placeBall 到 footSpot(被白球占则 headSpot),其余 14 颗重摆三角
+- 胜负判定:150 分制,`scores[me] >= target` 时 gameOver;重摆与胜负独立(重摆只清 pocketed 不重算分数)
 - 犯规:罚 1 分给对方;phase='free-ball';D 区约束(placeCueConstraint free-ball → 'behind-head-string')
 - 开球:phase 'break' 时要求 `o.railContact`(至少 2 球碰库简化为一碰即算?spec 说 2 球碰库——outcome 只有 railContact 布尔,无法知道碰库球数。**实现**:开球阶段放宽为 railContact 或进球即可,文档注明此简化;或在 ShotOutcome 增加 `railContactBallIds`(已有!railContactBallIds 记录碰库球 id)——用它:`o.railContactBallIds?.filter(id => id !== 0).length >= 2 || 进球`。用已存在的字段,无协议改动。)
 - 胜负:150 分制;若一杆同时达 150 与触发重摆——重摆优先(继续打,14.1 规则:达到目标分在重摆后判胜——简化:先判重摆,重摆后若已 ≥150 判胜;实现:applyShot 内 `if (scores[me] >= target && !needsRerack) gameOver`)。
@@ -1096,6 +1148,13 @@ useEffect(() => {
     const layout = rerackLayout(table)
     const ids = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].filter((id) => id !== gameState.breakBallId)
     ids.forEach((id, i) => { if (sim.balls[id]) placeBall(sim, id, layout[i]) })
+    // 双进清台特例:破坏球已进袋(breakBallId 不在台上)→ 复位 footSpot(被白球占 → headSpot)
+    const bId = gameState.breakBallId
+    if (bId !== null && !sim.balls[bId].inPlay) {
+      if (!placeBall(sim, bId, table.footSpot)) {
+        placeBall(sim, bId, { ...table.headSpot })
+      }
+    }
     // 白球在三角区判定:三角包围盒(以 footSpot 为中心 ±70×50)内 → placeCueBall 开球线后
     const cue = sim.balls[0]
     if (Math.abs(cue.pos.x - table.footSpot.x) < 70 && Math.abs(cue.pos.y - table.footSpot.y) < 50) {
@@ -1198,11 +1257,23 @@ it('犯规且无进球:只扣分不拿球', () => {
   expect(n.scores[0]).toBe(1)
   expect(n.spotFromPocket).toBe(false)
 })
-it('开球:只炸散不计分', () => {
+it('开球:只炸散不计分,但进球标记复位(spotPending,球不消失)', () => {
   const g = { ...createGame('ai'), phase: 'break' as const, pockets: [1, 3] }
   const n = applyShot(g, { firstContactId: 2, railContact: true, pocketedIds: [5], pocketedPockets: { 5: 1 } })
   expect(n.scores[0]).toBe(0) // 开球进球不计
   expect(n.currentPlayer).toBe(1)
+  expect(n.spotPending).toContain(5) // 5 号需摆回置球点,否则台面永久少球
+})
+it('15 球打光且双方均未达 8 分(犯规扣分致分数低于归属数)→ 全量重摆续局,不死锁', () => {
+  // 玩家 0 已 9 颗归袋但被犯规扣 2 分 → 7 分;玩家 1 6 颗归袋 6 分;15 全进,无人达 8
+  const g = { ...createGame('ai'), phase: 'play' as const, pockets: [1, 3], scores: [7, 6],
+              pocketed: [1,2,3,4,5,6,7,8,9,10,11,12,13,14],
+              pocketedBy: [[1,2,3,4,5,6,7,8],[9,10,11,12,13,14]] } as GameState
+  const n = applyShot(g, { firstContactId: 15, railContact: true, pocketedIds: [15], pocketedPockets: { 15: 3 } })
+  expect(n.pocketed).toHaveLength(15)
+  expect(n.scores).toEqual([7, 7]) // 15 进玩家 1 袋 → 7:7,无人达 8
+  expect(n.needsRerack).toBe(true) // 台面无球且无胜者 → 全量重摆续局
+  expect(n.winner).toBeNull()
 })
 it('legalTargets = 全部在台球', () => {
   const g = { ...createGame('ai'), phase: 'play' as const, pockets: [1, 3], pocketed: [1, 2] }
@@ -1230,9 +1301,11 @@ if (foul) {
   const spot = state.pocketedBy[me].length > 0
   return { ...state, scores, phase: 'free-ball', currentPlayer: opp, spotFromPocket: spot, message: '犯规!扣 1 分,对方自由球' }
 }
-if (state.phase === 'break') { // 开球不计分
-  return { ...state, phase: 'play', currentPlayer: opp, message: '开球完成,换对方击球' }
+if (state.phase === 'break') { // 开球不计分,进球标记 spotPending 复位(球不消失)
+  return { ...state, phase: 'play', currentPlayer: opp, spotPending: pocketedOthers,
+           message: '开球完成,进袋球摆回置球点,换对方击球' }
 }
+const pocketed = [...state.pocketed, ...pocketedOthers]
 // 计分:逐球按 pocketedPockets 归属
 let myGain = 0, oppGain = 0
 const pocketedBy: [number[], number[]] = [ [...state.pocketedBy[0]], [...state.pocketedBy[1]] ]
@@ -1244,6 +1317,11 @@ for (const id of pocketedOthers) {
 scores[me] += myGain; scores[opp] += oppGain
 // 胜负:任一达 8
 if (scores[me] >= 8 || scores[opp] >= 8) gameOver
+// 死锁保护(评审补):15 球全进且双方均未达 8(犯规扣分致分数低于归属数)→ 全量重摆续局
+if (pocketed.length === 15 && scores[0] < 8 && scores[1] < 8) {
+  return { ...state, pocketed: [], pocketedBy: [[], []], scores, needsRerack: true,
+           message: '台面球清空未分胜负,重摆续局' }
+}
 // 续杆:仅自己袋有进且对方袋未进 → 继续;否则换人
 ```
 - `placeCueConstraint`:break/free-ball → 'behind-head-string'?一袋球犯规后白球**任意位置**自由球(spec: 白球任意位置自由球)——'free';break → 'behind-head-string'
@@ -1299,7 +1377,8 @@ const onPickPocket = useCallback((pocketIndex: number) => {
   if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'pick-pocket', pocketIndex })
 }, [])
 ```
-- `spotFromPocket` 处理(效果同 needsRerack useEffect 内):onepocket 犯规标记 `spotFromPocket` 时,从犯规者 `pocketedBy` 弹一颗球 `placeBall(sim, id, table.footSpot)`(footSpot 被占则最近空位),`setGameState((s) => ({ ...s, spotFromPocket: false }))`
+- `spotFromPocket` 处理(效果同 needsRerack useEffect 内):onepocket 犯规标记 `spotFromPocket` 时,从犯规者 `pocketedBy` 弹一颗球 `placeBall(sim, id, table.footSpot)`(footSpot 被占则最近空位),`setGameState((s) => ({ ...s, spotFromPocket: false }))`;同时把该球 id 从 `pocketedBy[犯规者]` 与 `pocketed` 移除(规则层在犯规结算时已完成标记,App 只负责物理复位)
+- `spotPending` 复位(开球进球摆回):通用 useEffect(Task 18 的 spotPending 处理器)条件扩展为 `(rule === 'snooker' || rule === 'onepocket')`——onepocket 的 spotPending 球摆回 `table.footSpot`(被占则最近空位),而非斯诺克点位;复位后清空 `spotPending`
 - `inputEnabled`:pick-pocket 阶段允许输入(点袋口),禁击球(现有 phase 判断已含:'game-over' 排除外 pick-pocket 不在 'break'/'play'/'free-ball' ——GameCanvas cueInHand 逻辑 `gameState.phase === 'break' || 'free-ball'` 不受影响;击球回调在 pick-pocket 拦截)
 
 - [ ] **Step 4: 手动验证 + 测试**
@@ -1388,12 +1467,41 @@ it('开球:红球阶段,legalTargets = 红球', () => {
   expect(g.redsLeft).toBe(15)
   expect(legalTargets(g)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 })
-it('红球阶段打进红球:彩球阶段(colorOn 为最高分彩球对应?),换人', () => {
-  // 红球后必须打彩球;进红球得 1 分,若未再进彩球则换人(标准:红球后打彩球,彩球进→回红球继续,不进→换人)
+it('红球阶段打进红球:同人续击彩球(不换人,连杆)', () => {
   const n = applyShot(play, { firstContactId: 1, railContact: true, pocketedIds: [1] })
   expect(n.redsLeft).toBe(14)
-  expect(n.colorOn).toBe(YELLOW) // 彩球阶段从黄开始(实际是"任选彩球",2D 简化:colorOn = 最高分彩球 BLACK?——见实现说明)
+  expect(n.colorOn).toBe(BLACK) // 彩球阶段目标=黑球(2D 简化,见实现说明)
+  expect(n.currentPlayer).toBe(0) // 续杆
+})
+it('红球后打彩球未进 → 换人,colorOn 重置为 null(新选手从红球打起)', () => {
+  const g = { ...play, redsLeft: 14, colorOn: BLACK } as GameState
+  const n = applyShot(g, { firstContactId: BLACK, railContact: true, pocketedIds: [] })
   expect(n.currentPlayer).toBe(1)
+  expect(n.colorOn).toBeNull() // 关键:换人时红球未清必须重置,否则新选手被强制先碰黑球罚 7
+  expect(legalTargets(n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+})
+it('彩球阶段彩球进 → 同人继续推进颜色顺序', () => {
+  const g = { ...play, redsLeft: 0, colorOn: YELLOW, currentColorIdx: 0 } as GameState
+  const n = applyShot(g, { firstContactId: YELLOW, railContact: true, pocketedIds: [YELLOW] })
+  expect(n.currentPlayer).toBe(0)
+  expect(n.colorOn).toBe(GREEN)
+})
+it('红球阶段一杆进多颗红球:合法,每颗 1 分', () => {
+  const n = applyShot(play, { firstContactId: 1, railContact: true, pocketedIds: [1, 3] })
+  expect(n.scores[0]).toBe(2)
+  expect(n.redsLeft).toBe(13)
+})
+it('红球阶段红球+彩球同杆进袋:严重犯规,彩球复位,不给分', () => {
+  const n = applyShot(play, { firstContactId: 1, railContact: true, pocketedIds: [1, BLACK] })
+  expect(n.scores[1]).toBe(7) // 罚 7(最高相关球=黑)
+  expect(n.scores[0]).toBe(0)
+  expect(n.spotPending).toContain(BLACK)
+})
+it('彩球阶段多颗彩球同进:犯规,非目标彩球复位', () => {
+  const g = { ...play, redsLeft: 0, colorOn: YELLOW, currentColorIdx: 0 } as GameState
+  const n = applyShot(g, { firstContactId: YELLOW, railContact: true, pocketedIds: [YELLOW, GREEN] })
+  expect(n.scores[1]).toBeGreaterThanOrEqual(4)
+  expect(n.spotPending).toContain(GREEN)
 })
 it('彩球进袋后复位(spotPending 标记)', () => {
   const g = { ...play, redsLeft: 14, colorOn: BLACK } as GameState
@@ -1433,17 +1541,32 @@ it('free ball:指定彩球当红球打,进袋记 1 分后复位', () => {
   expect(n.spotPending).toContain(YELLOW)
   expect(n.redsLeft).toBe(2)
 })
+it('free ball 时 legalTargets = 指定彩球 + 所有在台红球(借球/借力线路合法)', () => {
+  const g = { ...play, freeBall: YELLOW, redsLeft: 3 } as GameState
+  expect(legalTargets(g)).toEqual([16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+})
+it('free ball 首碰真红球同样合法(不强制碰指定彩球)', () => {
+  const g = { ...play, freeBall: YELLOW, redsLeft: 3 } as GameState
+  const n = applyShot(g, { firstContactId: 5, railContact: true, pocketedIds: [5] })
+  expect(n.scores[0]).toBe(1)
+  expect(n.redsLeft).toBe(2)
+  expect(n.phase).toBe('play') // 非犯规
+})
 it('spotTargetPos:自身点位空 → 返回自身点位', () => {
   const p = spotTargetPos(BLACK, {})
-  expect(p).toEqual({ x: 720, y: 225 })
+  expect(p).toEqual({ x: 780, y: 225 })
 })
-it('spotTargetPos:自身点位被占 → 最高分空点位', () => {
-  const p = spotTargetPos(BLACK, { 21: true })
+it('spotTargetPos:自身点位被白球(id 0)占用 → 找最高分空点位', () => {
+  const p = spotTargetPos(BLACK, { 0: true })
   expect(p).toEqual({ x: 675, y: 225 }) // 粉球点位(最高分空位)
 })
+it('spotTargetPos:自身点位被彩球占 → 最高分空点位', () => {
+  const p = spotTargetPos(BLACK, { 21: true })
+  expect(p).toEqual({ x: 675, y: 225 })
+})
 it('spotTargetPos:全占 → 沿置球点向顶库纵向找空位', () => {
-  const p = spotTargetPos(BLACK, { 16: true, 17: true, 18: true, 19: true, 20: true, 21: true })
-  expect(p.x).toBeGreaterThan(720) // 顶库方向
+  const p = spotTargetPos(BLACK, { 16: true, 17: true, 18: true, 19: true, 20: true, 21: true, 0: true })
+  expect(p.x).toBeGreaterThan(780) // 顶库方向
 })
 it('黑球后比分领先直接获胜', () => {
   const g = { ...play, redsLeft: 0, colorOn: BLACK, scores: [50, 45], phase: 'play' as const }
@@ -1492,23 +1615,35 @@ interface SnookerState extends BaseGameState {
   currentColorIdx: number     // 红球清完后的颜色顺序推进(0-5 黄→黑)
 }
 ```
-- `legalTargets`:`freeBall !== null` → [freeBall];`redsLeft > 0` → 红球 id 1-15(去已进);否则 [colorOn]
+- `legalTargets`(评审修正):`freeBall !== null` → `[freeBall, ...在台红球]`(**指定彩球与真红球并列合法首碰目标**——借球/借力线路必须保留,不能只返回指定彩球);`redsLeft > 0` → 红球 id 1-15(去已进);否则 [colorOn]
 - `applyShot` 主流程:
 ```ts
-// 1. 犯规判定
+// 1. 犯规判定(评审修正:free ball 时红球与指定彩球并列合法;多球进袋合法性在此一并判定)
 let foul = cuePocketed || first === null
 if (!foul) {
-  if (redsLeft > 0 && freeBall === null) foul = first < 1 || first > 15   // 红球阶段必须先碰红
-  else if (colorOn !== null) foul = first !== colorOn                    // 彩球阶段必须先碰当前彩
+  const inRedPhase = redsLeft > 0
+  const firstLegal = inRedPhase
+    ? (freeBall !== null ? first === freeBall || (first >= 1 && first <= 15) : first >= 1 && first <= 15)
+    : first === colorOn
+  if (!firstLegal) foul = true
+  else if (inRedPhase && freeBall === null) {
+    // 红球阶段:进袋球必须全为红球(红+彩同杆 = 严重犯规)
+    if (pocketedOthers.some((id) => id < 1 || id > 15)) foul = true
+  } else if (!inRedPhase) {
+    // 彩球阶段:只允许目标彩球单颗进袋(多颗同进 = 犯规)
+    if (pocketedOthers.length > 1 || (pocketedOthers.length === 1 && pocketedOthers[0] !== colorOn)) foul = true
+  }
 }
 // 2. 罚分:4 起,按"犯规球 + 相关球"最高值(VALUE[first] 或 VALUE[colorOn],取大,至少 4)
-//    碰黑犯规 = 7;未碰球 = 4
+//    碰黑犯规 = 7;未碰球 = 4;红+彩同杆按最高彩球罚
 // 3. 处置:in-off → phase='free-ball' + 对方 D 区;普通犯规 → phase='play' 白球原位对方击球
-// 4. 进球结算:
-//    红球进(红球阶段):redsLeft--, +1 分,colorOn = 最高分彩球 BLACK(2D 简化:彩球阶段目标=BLACK,便于 AI)
+// 4. 进球结算(犯规时进球全部无效、不给分):
+//    红球进(红球阶段):redsLeft -= 红球数, +红球数 分,colorOn = 最高分彩球 BLACK(2D 简化:彩球阶段目标=BLACK,便于 AI)
 //    彩球进(红球阶段):+VALUE, spotPending.push, 回红球阶段(colorOn=null)
 //    彩球进(彩球阶段):+VALUE, currentColorIdx++(黑球打完→终局)
-//    freeBall 进球:按"红球"记 1 分 + spotPending
+//    freeBall 进球(红球或指定彩球):按"红球"记 1 分;指定彩球进袋另加 spotPending
+// 5. 换人重置(评审修正):任何换人(currentPlayer 切换)路径,若 redsLeft > 0 必须 colorOn=null
+//    ——否则新选手被旧 colorOn 强制先碰彩球判罚 7 分。彩球阶段(redsLeft=0)换人时 colorOn 保持推进值
 // 5. 终局:红清 + 彩清 → 比分判定;
 //    黑球进袋后双方同分 → replayBlack=true + needsRerack=true + scores 归零
 //    + redsLeft=0 + currentColorIdx=5(黑球开始),phase 保持 play(加赛局);
@@ -1560,18 +1695,22 @@ Expected: FAIL(snooker undefined)
 - `App.tsx` 新增 useEffect(spotPending 复位,优先级计算在规则层已由 `spotTargetPos` 完成,App 传 occupied 集):
 ```ts
 useEffect(() => {
-  if (!gameState.rule || gameState.rule !== 'snooker') return
+  if (!gameState.rule || (gameState.rule !== 'snooker' && gameState.rule !== 'onepocket')) return
   const s = gameState
   if (s.phase === 'game-over' && s.spotPending.length === 0) return
   if (s.spotPending.length > 0) {
     const sim = simRef.current
+    // 关键(评审修正):occupied 必须包含白球(id 0)——白球停在点位时,复位自动找下一顺位,
+    // 否则 placeBall 重叠拒绝 → 彩球永久消失
     const occupied: Record<number, boolean> = {}
     for (const b of sim.balls) if (b.inPlay) occupied[b.id] = true
     for (const id of s.spotPending) {
-      const pos = spotTargetPos(id, occupied)
+      const pos = s.rule === 'snooker'
+        ? spotTargetPos(id, occupied)
+        : table.footSpot // onepocket 开球进球 → 置球点(被占则最近空位)
       if (placeBall(sim, id, pos)) occupied[id] = true
     }
-    setGameState((prev) => prev.rule === 'snooker' ? { ...prev, spotPending: [] } : prev)
+    setGameState((prev) => prev.rule === 'snooker' || prev.rule === 'onepocket' ? { ...prev, spotPending: [] } : prev)
   }
 }, [gameState])
 ```
@@ -1643,7 +1782,7 @@ Expected: FAIL(签名不匹配)
 - `PotCandidate` 搜索不变(线路/力度复用);targets 为空 → 安全球(现有逻辑)
 - **十球/14.1 叫袋**:候选袋口 = 该目标球可进的袋口集合(现有搜索已产出 pocket 候选),`call = { ballId, pocket: bestPocket }`;十四球 AI 任一在台球为目标时,pot 搜索选 score 最高的
 - **斯诺克简化策略**:红球阶段 targets=红球 → 选最近红球(线路搜索已含);彩球阶段 targets=[colorOn];free ball → 最高分彩球
-- **一袋球**:targets=全部在台球;AI 的袋口过滤改为**自己的袋口**(pockets[me])——pot 搜索的 pocket 集合限制为 `FOOT_POCKETS` 中自己的袋;无自己袋线路 → 安全球(远离对方袋口)
+- **一袋球**(评审修正:防防守死循环):targets=全部在台球;AI 的袋口过滤改为**自己的袋口**(pockets[me])——pot 搜索的 pocket 集合限制为 `FOOT_POCKETS` 中自己的袋;无直接进袋线路时**不直接打安全球**,改为"推进策略":选择离自己袋口最近的目标球,朝自己袋口方向轻推(力度 ~0.25-0.35,让球聚拢到己方袋口附近)——仅当推进线路会被白球撞散/推球进对方袋口时才退守安全球(远离对方袋口区域)
 - `App.tsx` AI 分支:
 ```ts
 const shot = gameState.phase === 'break' ? chooseBreakShot(table) : chooseAIShot(cue.pos, sim.balls, table, gameState, settings.difficulty)
@@ -1762,8 +1901,9 @@ Expected: PASS 已过(此测试为回归锚点,确认后进入 Step 3)
   setGameState((prev) => prev.rule === 'onepocket' ? pickPocket(prev as never, m.pocketIndex) as GameState : prev)
 }
 ```
-- shot 消息带 call(十球/14.1):host 侧 `onShotResolved` 已在 Task 10 处理(从 gameState.called 读);guest 侧 onFire 已带 call;host 收到 `{type:'shot', call}` 时先 `setGameState((p) => ({ ...p, called: m.call }))` 再 shoot(结算时读到)
+- shot 消息带 call(十球/14.1):host 收到 `{ type: 'shot', call }` 时**先写入 `currentShotCallRef.current = m.call` 再 `shoot(sim, ...)`**(评审修正:不能用 setGameState 同步——React 异步批量调度下物理 settle 回调 `onShotResolved` 可能读到旧 called,误判 Loss of turn);guest 侧 onFire 已带 call(Task 10 已统一走 ref)
 - guest 自由球摆放(斯诺克 D 区约束):placeCueBall 的 constraint 由 `RULES[rule].placeCueConstraint(gameState)` 计算,联机同单机
+- **自由球摆放锁定(评审修正:防网络抖动)**:App 的 `onState`(host 权威广播)处理器中,当 `role === 'guest' && s.gameState.phase === 'free-ball' && s.gameState.currentPlayer === 1` 时,**跳过 balls[0] 位置覆盖**(保留本地拖动中的白球坐标,仅同步其余球),避免旧 state 把正在拖动的白球拉回进袋原点抖动;玩家 confirm 后发送的 place-cue 由 host 权威置位,下一轮广播即一致
 - restart 广播:resetGame 已按 settings.rule 重建(阶段 8 前已统一)
 
 - [ ] **Step 4: 手动验证**
@@ -1881,5 +2021,37 @@ git commit -m "docs(verify): six-rule break screenshots, README rule guide"
 **待执行者注意的实现简化(文档已注明,非占位)**:
 - 斯诺克彩球阶段目标简化:红球阶段彩球目标恒为 BLACK(2D 简化,AI 友好),spec 4.3 与实现一致
 - 14.1 开球"2 球碰库"用已有 `railContactBallIds` 判定(长度 ≥2)
-- 斯诺克平局加赛:重摆黑球、比分归零重算
+- 斯诺克平局加赛:重摆黑球、比分归零重算(replayBlack 标记,Task 17/18)
 - 阶段 2-6 的 AI 分支沿用八球 group 语义(新玩法 AI 弱但可玩),阶段 7 统一修复——这是有意安排的中间态,不是缺陷
+
+## 评审修正记录(三轮共 13 项,均已落入对应任务)
+
+**第一轮(4 项,spec 评审)**:
+1. 斯诺克 in-off 回 D 区 vs 普通犯规白球原位 → 4.3 节 + Task 17
+2. 14.1 重摆 14 颗(顶点空) → 4.4 节 + Task 12
+3. 10球未按声明进球 = Loss of turn(非犯规) → 4.2 节 + Task 9
+4. 一袋球 foot 端两袋 + 犯规扣自己 1 分(负分)+ 拿球复位 → 4.5 节 + Task 14
+5. 14.1 三角区冲突位移 → Task 12/13
+6. 斯诺克彩球复位标准优先级(自身→最高分空位→纵向找位) → Task 17
+7. scores vs winner 语义澄清(9/10 球 Rack 胜负制) → 蓝图注释
+8. placeCueConstraint 加 'snooker-d' → 蓝图 + Task 16
+9. pick-pocket 联机消息 → 蓝图 + Task 20
+
+**第二轮(4 项,计划评审)**:
+10. 斯诺克进红球续杆(不换人) → Task 17 测试/实现
+11. 14.1 重摆时机 = 第 14 颗(台面剩破坏球);双进清台 → 破坏球复位 footSpot → Task 12/13
+12. 一袋球开球进球复位(spotPending) → Task 14/15
+13. 联机 shot.call 时序竞态 → currentShotCallRef 方案(Task 10/21)
+
+**第三轮(4 项,深水区)**:
+14. 斯诺克 Split Pot 合法性(红球阶段混彩球/彩球阶段多颗 = 犯规) → Task 17
+15. 开球洗袋自由球约束(free-ball 优先于 break) → Task 7/9 实现 + 测试
+16. spotTargetPos 白球占位(id 0) → Task 17 测试 + Task 18 occupied 明确
+17. 十球/14.1 开球 Open Break 免声明(break 跳过 called 校验) → Task 9/12
+
+**第四轮(5 项,一行级)**:
+18. 斯诺克 free ball:legalTargets = [指定彩球, ...在台红球](借球线路合法) → Task 17
+19. HUD 比分按 rule 格式化分发(八球大额积分 vs 正规分) → Task 10 formatScore
+20. 一袋球 AI 推进策略(防防守死循环) → Task 19
+21. 联机自由球摆放锁定(guest 拖动期间不覆盖白球) → Task 21 onState
+22. 纹理启动预热(6 玩法一次性生成) → Task 5
