@@ -10,7 +10,7 @@ import { createSimulation, placeBall, placeCueBall, shoot } from './game/physics
 import { createTable, FOOT_POCKET_INDICES } from './game/table'
 import { RULES, isRegisteredRule } from './game/rules'
 import type { RegisteredRule, RuleModule } from './game/rules'
-import { countRemaining } from './game/rules/eightball'
+import { SN_D_RADIUS } from './game/physics/constants'
 import { rerackStraight } from './game/rules/straight'
 import { pickPocket } from './game/rules/onepocket'
 import { BLACK, SPOT_POS, VALUE, spotTargetPos } from './game/rules/snooker'
@@ -397,24 +397,31 @@ export default function App() {
     const sim = simRef.current!
     if (sim.shotActive) return
     const cue = sim.balls[0]
-    // 己方 7 球清完后改为瞄准 8 号：否则目标过滤（ballGroup(b.id) === group）找不到任何球，
-    // AI 永远打安全球、对局永不结束
-    // 阶段 2-5 AI 暂用八球花色语义：非八球（九球）无 groups，目标按 'solid' 过滤——
-    // AI 会打错球（犯规但规则流转继续，玩家可见 AI 弱），九球 AI 阶段 7 接入
-    const group = gameState.rule !== 'eightball'
-      ? 'solid'
-      : countRemaining(gameState, 1) === 0 ? 'eight' : gameState.groups[1] ?? 'solid'
     const timer = window.setTimeout(() => {
       // 防御性 re-check：思考窗口内若玩家已抢先击球（shotActive 为真）或对局已结束，
       // 放弃本次出杆，避免与玩家击球双击导致 events 被清空、进袋记录丢失
       if (sim.shotActive) return
       if (gameState.phase === 'game-over') return
       if (gameState.phase === 'free-ball') {
-        // AI 自由球：摆在 headSpot，若被占则沿开球线方向找空位
-        let placed = placeCueBall(sim, { ...table.headSpot }, 'free')
-        if (!placed) {
+        // AI 自由球摆放：约束经规则模块分发（八球/九球/十球/一袋球 → 任意/开球线后，
+        // 14.1 犯规 → 开球线后，斯诺克 → D 区半圆）。旧实现恒用 'free'——
+        // 斯诺克 AI 可绕过 D 区约束摆在任意位置（Task 18 遗留缺口，本任务修复）
+        const constraint = ruleModule(gameState.rule).placeCueConstraint(gameState)
+        let placed = placeCueBall(sim, { ...table.headSpot }, constraint)
+        if (!placed && constraint === 'snooker-d') {
+          // D 区：headSpot 为圆心、半径 SN_D_RADIUS 的半圆（x <= headString 一侧），
+          // 偏移网格候选（Brown 球点位恰在 headSpot 时 headSpot 被占，需偏移）
+          for (const dx of [0, -20, -40]) {
+            for (const dy of [-40, -20, 0, 20, 40]) {
+              if (dx === 0 && dy === 0) continue
+              if (Math.hypot(dx, dy) > SN_D_RADIUS - 1) continue
+              if (placeCueBall(sim, { x: table.headSpot.x + dx, y: table.headSpot.y + dy }, constraint)) { placed = true; break }
+            }
+            if (placed) break
+          }
+        } else if (!placed) {
           for (const dy of [40, -40, 80, -80, 120]) {
-            if (placeCueBall(sim, { x: table.headSpot.x, y: table.headSpot.y + dy }, 'free')) { placed = true; break }
+            if (placeCueBall(sim, { x: table.headSpot.x, y: table.headSpot.y + dy }, constraint)) { placed = true; break }
           }
         }
         // placeCueBall 成功时内部已置 inPlay=true；全部失败（实际不可达）保持白球离桌，
@@ -422,11 +429,17 @@ export default function App() {
         if (!placed) console.warn('AI 自由球摆放全部失败，保持白球离桌')
         onCuePlaced(cue.pos)
       } else {
-        // 开球走专门策略（炸散球堆 + 全力），常规击球走 AI 决策
+        // 开球走专门策略（炸散球堆 + 全力），常规击球走规则驱动 AI 决策
+        // （目标 = RULES[rule].legalTargets：各玩法自己的合法目标，不再用八球花色语义）
         const shot = gameState.phase === 'break'
           ? chooseBreakShot(table)
-          : chooseAIShot(cue.pos, sim.balls, table, group, settings.difficulty)
+          : chooseAIShot(cue.pos, sim.balls, table, gameState, settings.difficulty)
+        // 十球/14.1 叫袋：AI 的 call 在 shoot 前写 ref——onShotResolved 从 ref 读取，
+        // 不写则 AI 恒命中 called===null 防御分支，无法合法续杆/获胜（Task 10 important 指令）
+        if (shot.call) currentShotCallRef.current = shot.call
         shoot(sim, shot.dir, shot.power)
+        // HUD 同步显示 AI 的叫袋声明（结算后 onShotResolved 会清空）
+        setGameState((prev) => (prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: shot.call ?? null } : prev)
       }
     }, AI_THINK_MS[settings.difficulty])
     return () => clearTimeout(timer)

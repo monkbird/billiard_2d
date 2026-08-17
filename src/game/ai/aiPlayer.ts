@@ -1,15 +1,23 @@
-import { ballGroup } from '../types'
-import type { Ball, BallGroup } from '../types'
+import type { Ball } from '../types'
 import type { Pocket, Rail, TableGeom } from '../table'
+import { FOOT_POCKET_INDICES } from '../table'
 import { FRICTION_K, MAX_SHOT_SPEED, MIN_STOP_SPEED, RESTITUTION_BALL, RESTITUTION_RAIL } from '../physics/constants'
 import { closestPointOnSegment, raySegmentIntersect, vAdd, vDist, vDot, vLen, vNorm, vReflect, vRotate, vScale, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 import { rayBallHit, tracePath } from '../prediction/trajectory'
 import { createSimulation, isSettled, shoot, stepSimulation } from '../physics/engine'
+import { RULES } from '../rules'
+import type { GameState, RuleModule } from '../rules/types'
 
 export type Difficulty = 'easy' | 'medium' | 'hard'
 
-export interface AIShot { dir: Vec2; power: number }
+export interface AIShot {
+  dir: Vec2
+  power: number
+  // 叫球叫袋（十球/14.1）：call 从进袋候选的最佳袋口得出，App 在 AI 回合 shoot 前
+  // 写入 currentShotCallRef——不写则十球/14.1 AI 恒命中 called===null 防御分支无法续杆
+  call?: { ballId: number; pocket: number }
+}
 
 export interface PotCandidate {
   ballId: number
@@ -95,20 +103,29 @@ function railNormal(rail: Rail): Vec2 {
   return vNorm({ x: -ab.y, y: ab.x })
 }
 
+// 球沿 dir 从 from 出发滚行 maxDist，路径是否穿过袋口捕获区（袋心距离 < 袋半径 + 球半径，
+// 与引擎捕获半径一致）。一袋球"推进/送库不得把球洗进对方袋口"的判定原语
+function rayCapturedByPocket(from: Vec2, dir: Vec2, pocket: Pocket, maxDist: number, R: number): boolean {
+  const rel = vSub(pocket.pos, from)
+  const t = vDot(rel, dir)
+  if (t < 0 || t > maxDist) return false
+  return vLen(vSub(vAdd(from, vScale(dir, t)), pocket.pos)) < pocket.radius + R
+}
+
 export function findPotCandidates(
   cuePos: Vec2,
   balls: Ball[],
   table: TableGeom,
-  group: BallGroup,
-  maxBanks = 0 // 最多允许的反弹次数：0 直射 / 1 一库 / 2 两库
+  targets: number[], // 目标球 id 列表（调用方经规则层 legalTargets 计算）
+  maxBanks = 0, // 最多允许的反弹次数：0 直射 / 1 一库 / 2 两库
+  pocketFilter?: number[] // 袋口下标过滤（一袋球只搜索自己的袋口）
 ): PotCandidate[] {
   const R = table.ballRadius
   const candidates: PotCandidate[] = []
-  const targets = balls.filter(
-    (b) => b.inPlay && b.id !== 0 && (group === 'eight' ? b.id === 8 : ballGroup(b.id) === group)
-  )
-  for (const t of targets) {
-    for (const pocket of table.pockets) {
+  const targetBalls = balls.filter((b) => b.inPlay && b.id !== 0 && targets.includes(b.id))
+  for (const t of targetBalls) {
+    table.pockets.forEach((pocket, pi) => {
+      if (pocketFilter && !pocketFilter.includes(pi)) return
       addLineCandidate(t, pocket, pocket.pos, 0, null, null)
       if (maxBanks >= 1) {
         for (const rail1 of table.rails) {
@@ -122,7 +139,7 @@ export function findPotCandidates(
           }
         }
       }
-    }
+    })
   }
   return candidates.sort((a, b) => b.score - a.score)
 
@@ -175,12 +192,21 @@ export function predictCueStop(cuePos: Vec2, balls: Ball[], table: TableGeom, ca
   return cp.points[cp.points.length - 1]
 }
 
-// 下一杆机会评估：假设当前目标球已进袋，以白球停点为新位置对剩余己方球做一层候选搜索。
+// 下一杆机会评估：假设当前目标球已进袋，以白球停点为新位置对剩余目标球做一层候选搜索。
 // 返回最优候选评分（负值，越大越好）；无线路返回惩罚分 -10
-export function nextShotBonus(cueStop: Vec2, balls: Ball[], table: TableGeom, group: BallGroup, pocketedId: number): number {
+export function nextShotBonus(
+  cueStop: Vec2,
+  balls: Ball[],
+  table: TableGeom,
+  targets: number[],
+  pocketedId: number,
+  pocketFilter?: number[]
+): number {
+  // 剩余球列表保留全部在台球（含挡球）——目标过滤在 findPotCandidates 内部做，
+  // 提前滤掉挡球会让路径遮挡判定失效
   const remaining = balls.filter((b) => b.inPlay && b.id !== 0 && b.id !== pocketedId)
-  if (remaining.length === 0) return 0
-  const nextCands = findPotCandidates(cueStop, remaining, table, group)
+  if (!remaining.some((b) => targets.includes(b.id))) return 0
+  const nextCands = findPotCandidates(cueStop, remaining, table, targets, 0, pocketFilter)
   return nextCands.length > 0 ? nextCands[0].score : -10
 }
 
@@ -221,19 +247,20 @@ export function findSafetyShots(
   cuePos: Vec2,
   balls: Ball[],
   table: TableGeom,
-  group: BallGroup,
-  difficulty: Difficulty
+  targets: number[], // 目标球 id 列表（调用方经规则层 legalTargets 计算）
+  difficulty: Difficulty,
+  avoidPocket?: number // 一袋球：送库线路穿过对方袋口捕获区时放弃（退守原则：远离对方袋口区域）
 ): SafetyShot | null {
   const R = table.ballRadius
-  const targets = balls.filter(
-    (b) => b.inPlay && b.id !== 0 && (group === 'eight' ? b.id === 8 : ballGroup(b.id) === group)
-  )
+  const targetBalls = balls.filter((b) => b.inPlay && b.id !== 0 && targets.includes(b.id))
+  // 对方球 = 在台非目标球（八球旧 group 语义等价：目标不含 8 号时 8 号也不计为对方球）
   const opponents = balls.filter(
-    (b) => b.inPlay && b.id !== 0 && (group === 'eight' ? b.id !== 8 : ballGroup(b.id) !== group)
+    (b) => b.inPlay && b.id !== 0 && !targets.includes(b.id) && (targets.includes(8) || b.id !== 8)
   )
-  const oppGroup: BallGroup = group === 'eight' ? 'solid' : group === 'solid' ? 'stripe' : 'solid'
+  const oppTargets = opponents.map((b) => b.id)
+  const oppPocket = avoidPocket !== undefined ? table.pockets[avoidPocket] : null
   let best: SafetyShot | null = null
-  for (const t of targets) {
+  for (const t of targetBalls) {
     for (const rail of table.rails) {
       const q = closestPointOnSegment(t.pos, rail.a, rail.b)
       const potDir = vNorm(vSub(q, t.pos))
@@ -241,6 +268,8 @@ export function findSafetyShots(
       if (railDist < 1e-6) continue // 目标球已贴库，无法再送碰库
       // 目标球必须真能碰到该库壁段（袋口开口处无库壁，穿过开口会滑出）
       if (raySegmentIntersect(t.pos, potDir, rail.a, rail.b) === null) continue
+      // 一袋球：送库线路穿过对方袋口捕获区 → 球会被洗进对方袋口（送分），放弃该线路
+      if (oppPocket && rayCapturedByPocket(t.pos, potDir, oppPocket, railDist, R)) continue
       // ghost = 白球碰撞瞬间球心位置：目标球沿 potDir 反方向 2R（白球把目标球沿 potDir 推走）
       const ghost = vSub(t.pos, vScale(potDir, 2 * R))
       const aimDir = vNorm(vSub(ghost, cuePos))
@@ -264,7 +293,7 @@ export function findSafetyShots(
         score += Math.min(...opponents.map((b) => vDist(cueStop, b.pos))) * 1.0
       }
       if (difficulty === 'hard') {
-        const oppCands = findPotCandidates(cueStop, balls, table, oppGroup)
+        const oppCands = findPotCandidates(cueStop, balls, table, oppTargets)
         if (oppCands.length > 0) score -= 12
       }
       if (!best || score > best.score) best = { aimDir, power, cueStop, score }
@@ -277,19 +306,92 @@ function minRailDist(p: Vec2, table: TableGeom): number {
   return Math.min(...table.rails.map((r) => vDist(p, closestPointOnSegment(p, r.a, r.b))))
 }
 
+// 一袋球推进策略（评审修正 #20 防防守死循环）：
+// 无直接进袋线路时不打防守球——选离自己袋口最近的目标球朝自己袋口轻推聚拢，
+// 把球"养"在己方袋口附近等待机会（防守球=永远无进展）。仅当推进不可行
+// （白球线路被挡/切角过陡）或推进会进对方袋口时才退守安全球。
+// 力度：目标球滚到袋口 60% 行程即停（聚拢不进攻），钳制在轻推区间 0.25-0.35
+export function findOnePocketPush(
+  cuePos: Vec2,
+  balls: Ball[],
+  table: TableGeom,
+  targets: number[],
+  myPocketIndex: number,
+  oppPocketIndex: number
+): SafetyShot | null {
+  const R = table.ballRadius
+  const myPocket = table.pockets[myPocketIndex]
+  const oppPocket = table.pockets[oppPocketIndex]
+  const sorted = targets
+    .map((id) => balls.find((b) => b.id === id))
+    .filter((b): b is Ball => !!b && b.inPlay)
+    .sort((a, b) => vDist(a.pos, myPocket.pos) - vDist(b.pos, myPocket.pos))
+  for (const t of sorted) {
+    const pushDir = vNorm(vSub(myPocket.pos, t.pos))
+    const pushDist = vDist(myPocket.pos, t.pos)
+    if (pushDist < 1e-6) continue
+    // 推球会进对方袋口：推进方向穿过对方袋口捕获区 → 退守安全球（不送分）
+    if (rayCapturedByPocket(t.pos, pushDir, oppPocket, pushDist, R)) continue
+    const ghost = vSub(t.pos, vScale(pushDir, 2 * R))
+    const aimDir = vNorm(vSub(ghost, cuePos))
+    const aimLen = vDist(ghost, cuePos)
+    if (aimLen < 1e-6) continue
+    const cutAngle = Math.acos(Math.min(1, Math.max(-1, vDot(aimDir, pushDir))))
+    if (cutAngle > 85 * DEG) continue // 白球追不上（同防守球判据）
+    // 推进线路被白球撞散：白球到接触点的线路被挡 → 推进执行不了，退守安全球
+    if (isPathBlocked(cuePos, aimDir, aimLen, [0, t.id], balls, R)) continue
+    // 轻推力度：目标球滚到袋口 60% 行程即停（聚拢在袋口附近），钳制 0.25-0.35
+    const vObj = pushDist * 0.6 * FRICTION_K + MIN_STOP_SPEED
+    const vContact = vObj / TRANSFER / Math.max(Math.cos(cutAngle), 0.15)
+    const v0 = vContact + FRICTION_K * aimLen
+    const power = Math.min(Math.max(v0 / MAX_SHOT_SPEED, 0.25), 0.35)
+    const pseudo: PotCandidate = {
+      ballId: t.id, pocket: myPocket, aimDir, power, potAngle: cutAngle, viaRail: false, bankCount: 0, score: 0, potDir: pushDir
+    }
+    const cueStop = predictCueStop(cuePos, balls, table, pseudo)
+    return { aimDir, power, cueStop, score: -vDist(t.pos, myPocket.pos) }
+  }
+  return null
+}
+
 export function chooseAIShot(
   cuePos: Vec2,
   balls: Ball[],
   table: TableGeom,
-  group: BallGroup,
+  state: GameState,
   difficulty: Difficulty,
   random: () => number = Math.random
 ): AIShot {
   // 反弹搜索深度按难度：easy 直射 / medium 一库 / hard 两库（反弹进袋有规则层奖励，值得搜索）
   const maxBanks = difficulty === 'easy' ? 0 : difficulty === 'medium' ? 1 : 2
-  const candidates = findPotCandidates(cuePos, balls, table, group, maxBanks)
-  let dir: Vec2
-  let power: number
+  const rule = state.rule
+  // 目标来自规则层 legalTargets（各玩法自己的合法目标：八球己方花色/8 号、九/十球最小号、
+  // 14.1 任意球、一袋球全部在台球、斯诺克红球/colorOn/free ball）；不在台面的剔除
+  // 全 6 联合 Rule 索引窄注册表需宽化（与 HUD.tsx 同模式）；state.rule 恒为已登记玩法
+  let targets = (RULES[rule] as RuleModule<GameState>).legalTargets(state).filter((id) =>
+    balls.some((b) => b.inPlay && b.id === id)
+  )
+  // 袋口过滤（一袋球：只搜索自己的袋口——打进对方袋是给对方送分）
+  let pocketFilter: number[] | undefined
+  let ownPocket: number | null = null
+  let oppPocket: number | null = null
+  if (rule === 'onepocket') {
+    const me = state.currentPlayer
+    ownPocket = state.pockets[me]
+    oppPocket = state.pockets[1 - me]
+    pocketFilter = ownPocket !== null ? [ownPocket] : [...FOOT_POCKET_INDICES]
+  }
+  // 斯诺克 free ball：目标 = 指定彩球（规则层犯规结算自动指定最高分彩球 BLACK；
+  // 指定球不在台则回落 legalTargets 的红球列表）
+  if (rule === 'snooker' && state.freeBall !== null) {
+    const fb = state.freeBall
+    targets = balls.some((b) => b.inPlay && b.id === fb) ? [fb] : targets
+  }
+
+  let chosen: { dir: Vec2; power: number } | null = null
+  let call: AIShot['call'] = undefined
+
+  const candidates = findPotCandidates(cuePos, balls, table, targets, maxBanks, pocketFilter)
   if (candidates.length > 0) {
     // 难度分层：easy 保留原逻辑（top-3 随机、不验证，保留失误空间）；
     // medium/hard 引擎验证 top-N 候选，只打真能进的球
@@ -306,63 +408,67 @@ export function chooseAIShot(
       if (difficulty !== 'easy' && viable.length > 1) {
         const w = difficulty === 'hard' ? 0.25 : 0.12
         viable = [...viable].sort((a, b) => {
-          const sa = a.score + w * nextShotBonus(predictCueStop(cuePos, balls, table, a), balls, table, group, a.ballId)
-          const sb = b.score + w * nextShotBonus(predictCueStop(cuePos, balls, table, b), balls, table, group, b.ballId)
+          const sa = a.score + w * nextShotBonus(predictCueStop(cuePos, balls, table, a), balls, table, targets, a.ballId, pocketFilter)
+          const sb = b.score + w * nextShotBonus(predictCueStop(cuePos, balls, table, b), balls, table, targets, b.ballId, pocketFilter)
           return sb - sa
         })
       }
       const pick = difficulty === 'easy'
         ? viable[Math.min(viable.length - 1, Math.floor(random() * viable.length))]
         : viable[0]
-      dir = pick.aimDir
-      power = pick.power
-      const err = DIFF_ERR[difficulty]
-      const angErr = (random() * 2 - 1) * err.angle * DEG
-      const pErr = (random() * 2 - 1) * err.power
-      return {
-        dir: vRotate(vNorm(dir), angErr),
-        power: Math.min(Math.max(power * (1 + pErr), 0.08), 1)
+      chosen = { dir: pick.aimDir, power: pick.power }
+      // AI 叫袋（十球/14.1）：call 从进袋候选的最佳袋口得出；App 在 AI 回合 shoot 前
+      // 写 currentShotCallRef——否则十球/14.1 AI 恒命中 called===null 防御分支无法续杆/获胜
+      if (rule === 'tenball' || rule === 'straight') {
+        call = { ballId: pick.ballId, pocket: table.pockets.indexOf(pick.pocket) }
       }
     }
     // 候选全部验证失败：降级走安全球，不冒险打必丢的线路
   }
-  {
+
+  // 一袋球推进策略：无直接进袋线路时向自己袋口轻推聚拢（评审修正 #20 防防守死循环）
+  if (!chosen && rule === 'onepocket' && ownPocket !== null && oppPocket !== null) {
+    const push = findOnePocketPush(cuePos, balls, table, targets, ownPocket, oppPocket)
+    if (push) chosen = { dir: push.aimDir, power: push.power }
+  }
+
+  if (!chosen) {
     // 安全球：medium/hard 用防守球搜索（白球停点质量评分，躲开对方球、贴库、不给线路）；
-    // 防守球不可得时回落简单版——把最近己方球直线送碰库，力度按"目标球滚到库壁"精确估算，
+    // 防守球不可得时回落简单版——把最近目标球直线送碰库，力度按"目标球滚到库壁"精确估算，
     // 保证"先碰己方球 + 有球碰库"（旧版固定 0.15 轻推会连球都碰不到而犯规）
     let safety: SafetyShot | null = null
     if (difficulty !== 'easy') {
-      safety = findSafetyShots(cuePos, balls, table, group, difficulty)
+      safety = findSafetyShots(cuePos, balls, table, targets, difficulty, oppPocket ?? undefined)
     }
     if (safety) {
-      dir = safety.aimDir
-      power = safety.power
+      chosen = { dir: safety.aimDir, power: safety.power }
     } else {
-      const targets = balls.filter(
-        (b) => b.inPlay && b.id !== 0 && (group === 'eight' ? b.id === 8 : ballGroup(b.id) === group)
-      )
-      // 己方球不在台面上（极端情况）时退而求其次：任意非 8 号球
-      const pool = targets.length > 0 ? targets : balls.filter((b) => b.inPlay && b.id !== 0 && b.id !== 8)
+      const targetBalls = targets
+        .map((id) => balls.find((b) => b.id === id))
+        .filter((b): b is Ball => !!b && b.inPlay)
+      // 目标球不在台面上（极端情况）时退而求其次：任意非 8 号球
+      const pool = targetBalls.length > 0 ? targetBalls : balls.filter((b) => b.inPlay && b.id !== 0 && b.id !== 8)
       const sorted = [...pool].sort((a, b) => vDist(a.pos, cuePos) - vDist(b.pos, cuePos))
       const pick = sorted.find(
         (t) => !isPathBlocked(cuePos, vNorm(vSub(t.pos, cuePos)), vDist(t.pos, cuePos), [0, t.id], balls, table.ballRadius)
       ) ?? sorted[0]
       if (!pick) {
-        dir = { x: 1, y: 0 }
-        power = 0.3
+        chosen = { dir: { x: 1, y: 0 }, power: 0.3 }
       } else {
-        dir = vNorm(vSub(pick.pos, cuePos))
+        const aimDir = vNorm(vSub(pick.pos, cuePos))
         const aimDist = vDist(pick.pos, cuePos)
-        const vObj = distToRail(pick.pos, dir, table) * FRICTION_K + MIN_STOP_SPEED + 60 // 60 为碰库余量
-        power = Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimDist) / MAX_SHOT_SPEED, 0.25), 0.9)
+        const vObj = distToRail(pick.pos, aimDir, table) * FRICTION_K + MIN_STOP_SPEED + 60 // 60 为碰库余量
+        chosen = { dir: aimDir, power: Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimDist) / MAX_SHOT_SPEED, 0.25), 0.9) }
       }
     }
   }
+
   const err = DIFF_ERR[difficulty]
   const angErr = (random() * 2 - 1) * err.angle * DEG
   const pErr = (random() * 2 - 1) * err.power
   return {
-    dir: vRotate(vNorm(dir), angErr),
-    power: Math.min(Math.max(power * (1 + pErr), 0.08), 1)
+    dir: vRotate(vNorm(chosen.dir), angErr),
+    power: Math.min(Math.max(chosen.power * (1 + pErr), 0.08), 1),
+    call
   }
 }
