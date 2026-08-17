@@ -3,6 +3,7 @@ import { applyRecord, emptyStats, loadStats, saveStats } from './storage'
 import type { MatchRecord } from './match'
 
 const record = (over: Partial<MatchRecord>): MatchRecord => ({
+  rule: 'eightball',
   date: '2026-08-13 16:52',
   mode: 'ai',
   difficulty: 'medium',

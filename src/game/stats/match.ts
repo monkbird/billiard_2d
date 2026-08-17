@@ -1,8 +1,7 @@
 // 单局统计：跨杆累计（犯规/连杆/进球/开球绝杀/分差），供对局记录与成就判定使用。
 // 统计与规则状态（GameState）分离——applyShot 保持纯规则流转，累计在 App 层逐杆调用
 import { ballGroup } from '../types'
-import type { GameState } from '../rules/types'
-import type { ShotOutcome } from '../rules/types'
+import type { GameState, Rule, ShotOutcome } from '../rules/types'
 
 export interface MatchStats {
   fouls: [number, number]          // 双方犯规次数
@@ -109,7 +108,20 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   stats.maxLead[me] = Math.max(stats.maxLead[me], lead)
 }
 
+// 玩法白名单（normalizeRecord 校验用；与 settings.ts 的 ALL_RULES 同序）
+const RULE_IDS: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
+
+// 兼容旧存档/脏数据：v1 存档（仅八球时代）无 rule 字段，缺失或非法值一律回退 eightball。
+// 遵循 storage.ts 的容错校验模式——非法值取默认，不抛错。
+// 入参类型如实声明"rule 可能缺失"（旧存档形状），无需调用方强转
+export function normalizeRecord(rec: Omit<MatchRecord, 'rule'> & { rule?: Rule }): MatchRecord {
+  // 缺省/非法 rule（旧存档无字段或存储被污染）→ 回退 eightball
+  const rule = rec.rule !== undefined && RULE_IDS.includes(rec.rule) ? rec.rule : 'eightball'
+  return { ...rec, rule }
+}
+
 export interface MatchRecord {
+  rule: Rule                       // 玩法（旧存档缺省 eightball，loadStats 时经 normalizeRecord 补齐）
   date: string
   mode: 'ai' | 'pvp'
   difficulty: 'easy' | 'medium' | 'hard' | null
@@ -137,11 +149,12 @@ export interface MatchRecord {
   onlineRole?: 'host' | 'guest'  // 联机模式本机角色（本机获胜判定：guest 视角 winner=1 也算胜）
 }
 
-// 局末构建记录；now 可注入（测试用），默认为本地时间字符串
+// 局末构建记录；now 可注入（测试用），默认为本地时间字符串。
+// rule 以 state.rule 为准（对局内恒为已登记玩法；settings.rule 可缺省——旧调用方不传时行为不变）
 export function buildMatchRecord(
   state: GameState,
   stats: MatchStats,
-  settings: { mode: 'ai' | 'pvp'; difficulty?: 'easy' | 'medium' | 'hard' | null },
+  settings: { mode: 'ai' | 'pvp'; difficulty?: 'easy' | 'medium' | 'hard' | null; rule?: Rule },
   now = new Date().toLocaleString('zh-CN', { hour12: false }),
   onlineRole?: 'host' | 'guest'
 ): MatchRecord {
@@ -154,6 +167,7 @@ export function buildMatchRecord(
     else if (state.groups[1] === g) pocketedCounts[1]++
   }
   return {
+    rule: state.rule,
     date: now,
     mode: settings.mode,
     difficulty: settings.difficulty ?? null,

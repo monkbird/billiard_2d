@@ -2,11 +2,42 @@ import { describe, expect, it } from 'vitest'
 import { applyShot, createGame } from '../rules/eightball'
 import type { GameState } from '../rules/eightball'
 import type { ShotOutcome } from '../rules/types'
-import { accumulateMatchStats, buildMatchRecord, emptyMatchStats } from './match'
+import { RULES } from '../rules'
+import { accumulateMatchStats, buildMatchRecord, emptyMatchStats, normalizeRecord } from './match'
+import type { MatchRecord } from './match'
 
 const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
   firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], railContactCounts: {}, ...over
 })
+
+// 完整对局记录基准（rule 字段由各用例显式覆盖/删除）
+const baseRecord: MatchRecord = {
+  rule: 'eightball',
+  date: '2026-08-13 16:52',
+  mode: 'ai',
+  difficulty: null,
+  winner: 0,
+  scores: [0, 0],
+  pocketedCounts: [0, 0],
+  fouls: [0, 0],
+  maxStreak: [0, 0],
+  shots: 0,
+  shotsByPlayer: [0, 0],
+  breakPotted: false,
+  breakEight: false,
+  maxPotRun: [0, 0],
+  minLead: [0, 0],
+  maxLead: [0, 0],
+  bestShotScore: [0, 0],
+  cuePocketed: [0, 0],
+  breakPottedCount: 0,
+  maxShotPots: [0, 0],
+  potShots: [0, 0],
+  eightPocketIdx: -1,
+  eightViaRail: false,
+  eightRailCount: 0,
+  maxRailBeforePot: 0
+}
 
 describe('accumulateMatchStats', () => {
   it('空统计初始为零', () => {
@@ -240,5 +271,36 @@ describe('buildMatchRecord', () => {
     const record = buildMatchRecord(over, emptyMatchStats(), { mode: 'pvp' }, '2026-08-13 16:52')
     expect(record.mode).toBe('pvp')
     expect(record.difficulty).toBeNull()
+  })
+})
+
+describe('rule 字段与旧存档兼容', () => {
+  it('对局记录携带玩法 rule', () => {
+    const state = RULES.nineball.createGame('ai')
+    const rec = buildMatchRecord({ ...state, phase: 'game-over', winner: 0 }, emptyMatchStats(), { mode: 'ai', rule: 'nineball' })
+    expect(rec.rule).toBe('nineball')
+  })
+
+  it('旧存档缺 rule 字段回退 eightball', () => {
+    // 旧存档形状：rule 缺失（normalizeRecord 入参声明 rule 可选，无需强转）
+    const rec = { ...baseRecord, rule: undefined }
+    expect(normalizeRecord(rec).rule).toBe('eightball')
+  })
+
+  it('九球局末 buildMatchRecord 不崩溃并产出正确记录（Task 8 崩溃路径回归锁定）', () => {
+    // 崩溃路径：九球状态无 groups 字段——Task 8 前 buildMatchRecord 在局末读 state.groups 崩溃。
+    // 真实规则流转到 game-over（开球直接进 9 号即胜），统计累计 + 记录构建全链路
+    const stats = emptyMatchStats()
+    const prev = RULES.nineball.createGame('ai')
+    const next = RULES.nineball.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [9] })
+    expect(next.phase).toBe('game-over')
+    expect(next.winner).toBe(0)
+    accumulateMatchStats(stats, prev, next)
+    const rec = buildMatchRecord(next, stats, { mode: 'ai' })
+    expect(rec.rule).toBe('nineball')
+    expect(rec.winner).toBe(0)
+    expect(rec.scores).toEqual([9, 0])
+    // 非八球无花色归属信息：归组统计记 [0,0]（Task 8 记录的同型口径）
+    expect(rec.pocketedCounts).toEqual([0, 0])
   })
 })

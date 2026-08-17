@@ -4,6 +4,7 @@ import type { MatchRecord } from './match'
 import type { Totals } from './storage'
 
 const base = (over: Partial<MatchRecord>): MatchRecord => ({
+  rule: 'eightball',
   date: '2026-08-13 16:52',
   mode: 'ai',
   difficulty: 'medium',

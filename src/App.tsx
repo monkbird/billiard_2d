@@ -273,7 +273,9 @@ export default function App() {
     const record = buildMatchRecord(
       gameState,
       statsRef.current,
-      { ...settings, mode: settings.mode === 'online' ? 'pvp' : settings.mode },
+      // rule 显式以对局内 state.rule 为准（覆盖 settings.rule——guest 房间 rule 回传后
+      // settings 可能滞后/被重开覆盖；state.rule 恒为已登记的真实玩法）
+      { ...settings, mode: settings.mode === 'online' ? 'pvp' : settings.mode, rule: gameState.rule },
       undefined,
       settings.mode === 'online' ? onlineRef.current?.role : undefined
     )

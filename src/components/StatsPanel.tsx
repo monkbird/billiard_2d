@@ -3,10 +3,15 @@ import { ACHIEVEMENTS, achievementGroup } from '../game/stats/achievements'
 import type { AchievementDef } from '../game/stats/achievements'
 import type { MatchRecord } from '../game/stats/match'
 import { loadStats } from '../game/stats/storage'
+import type { Rule } from '../game/rules/types'
 
 const MODE_LABEL = { ai: '对战 AI', pvp: '双人对战' } as const
 const DIFF_LABEL = { easy: '简单', medium: '中等', hard: '困难' } as const
 const CATS: ('生涯' | '技巧' | '高分·AI')[] = ['生涯', '技巧', '高分·AI']
+const RULE_LABEL: Record<Rule, string> = {
+  eightball: '黑八', nineball: '九球', tenball: '十球', snooker: '斯诺克', straight: '14.1', onepocket: '一袋球'
+}
+const RULE_FILTERS: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
 
 function recordLine(r: MatchRecord): string {
   const win = r.winner === null ? '平局' : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
@@ -18,6 +23,8 @@ export default function StatsPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<'achievements' | 'records'>('achievements')
   // 折叠组展开状态：数值递增成就归档为组，点击组头展开/收起
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set())
+  // 战绩玩法筛选：'all' = 全部玩法；否则按 record.rule 过滤
+  const [ruleFilter, setRuleFilter] = useState<Rule | 'all'>('all')
   const stats = loadStats() // 每次打开重新读取，保证最新
 
   const toggleGroup = (g: string) => {
@@ -28,6 +35,8 @@ export default function StatsPanel({ onClose }: { onClose: () => void }) {
       return next
     })
   }
+
+  const filteredRecords = ruleFilter === 'all' ? stats.records : stats.records.filter((r) => r.rule === ruleFilter)
 
   const achItem = (a: AchievementDef) => {
     const at = stats.achievements[a.id]
@@ -111,12 +120,25 @@ export default function StatsPanel({ onClose }: { onClose: () => void }) {
               <span>胜场 <b>{stats.totals.wins}</b></span>
               <span>击败 AI <b>{stats.totals.aiWins}</b></span>
             </div>
-            <h3 className="rec-head">最近对局</h3>
-            {stats.records.length === 0 ? (
+            <div className="rec-head-row">
+              <h3 className="rec-head">最近对局</h3>
+              <select
+                className="rec-filter"
+                value={ruleFilter}
+                onChange={(e) => setRuleFilter(e.target.value as Rule | 'all')}
+                aria-label="按玩法筛选战绩"
+              >
+                <option value="all">全部</option>
+                {RULE_FILTERS.map((r) => (
+                  <option key={r} value={r}>{RULE_LABEL[r]}</option>
+                ))}
+              </select>
+            </div>
+            {filteredRecords.length === 0 ? (
               <p className="rec-empty">暂无记录</p>
             ) : (
               <ul className="rec-list">
-                {stats.records.slice(0, 20).map((r, i) => (
+                {filteredRecords.slice(0, 20).map((r, i) => (
                   <li key={i}>
                     <span className="rec-date">{r.date}</span>
                     <span className="rec-line">{recordLine(r)}</span>

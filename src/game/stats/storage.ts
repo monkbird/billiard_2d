@@ -1,4 +1,5 @@
 // 持久化存储：localStorage 读写（容错解析）+ 对局记录落库（更新累计/最高分/成就解锁）
+import { normalizeRecord } from './match'
 import type { MatchRecord } from './match'
 import { ACHIEVEMENTS, evaluateAchievements } from './achievements'
 
@@ -49,7 +50,8 @@ export function loadStats(): StatsData {
     if (!raw) return emptyStats()
     const parsed = JSON.parse(raw) as Partial<StatsData>
     return {
-      records: Array.isArray(parsed.records) ? parsed.records : [],
+      // 旧存档（v1 仅八球）无 rule 字段：逐条 normalize 补齐缺省 eightball，保证筛选/展示不崩
+      records: Array.isArray(parsed.records) ? parsed.records.map(normalizeRecord) : [],
       achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
       best: parsed.best ?? null,
       totals: {
