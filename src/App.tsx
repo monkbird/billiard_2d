@@ -13,6 +13,7 @@ import type { RegisteredRule, RuleModule } from './game/rules'
 import { countRemaining } from './game/rules/eightball'
 import { rerackStraight } from './game/rules/straight'
 import { pickPocket } from './game/rules/onepocket'
+import { BLACK, SPOT_POS, VALUE, spotTargetPos } from './game/rules/snooker'
 import type { GameState } from './game/rules/types'
 import type { Rule, ShotOutcome } from './game/rules/types'
 import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
@@ -256,6 +257,12 @@ export default function App() {
     setGameState((prev) => (prev.rule === 'onepocket' ? pickPocket(prev as never, pocketIndex) as GameState : prev))
   }, [])
 
+  // 自由球改选（斯诺克）：规则层犯规结算已自动指定最高分彩球，玩家可经 HUD 色块换选。
+  // 仅写本端 state；联机同步归 Task 21（guest 改选后 host 端下次全量 state 广播覆盖）
+  const onSetFreeBall = useCallback((id: number) => {
+    setGameState((prev) => (prev.rule === 'snooker' ? { ...prev, freeBall: id } : prev))
+  }, [])
+
   // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）。
   // call 为击球瞬间的 UI 声明（GameCanvas 传入）：写入 currentShotCallRef 与 React 时序解耦，
   // 并随 shot 消息发送给 host（host 权威结算侧消费，Task 21 接线）
@@ -271,6 +278,9 @@ export default function App() {
   // 重摆与自由球同帧发生（第 14 颗洗袋犯规）时两者都要兑现：
   // 本 effect 只重建球阵并清 needsRerack，phase 保持 free-ball 由摆放流程接管（D 区约束经
   // RULES.placeCueConstraint 分发，见下方 cueConstraint prop）
+  // 斯诺克"重摆"= 加赛黑球单颗复位（replayBlack）：布局保留，不做整局重建——
+  // 黑球物理复位由 spotPending effect 的 replayBlack 分支执行（host 权威）；
+  // 此处仅清 needsRerack（guest 端同样需要，否则 inputEnabled 被 needsRerack 锁死）
   useEffect(() => {
     if (!gameState.needsRerack) return
     // 真守卫（评审修正 #24）：旧周期的 rerack 触发瞬间若玩家已重开对局，gameStateRef 已
@@ -278,6 +288,10 @@ export default function App() {
     // 否则旧 effect 会把新对局的 sim 重建回开球位、并写回旧对局字段
     const snapshot = gameState
     if (gameStateRef.current !== snapshot) return
+    if (gameState.rule === 'snooker') {
+      setGameState((s) => ({ ...s, needsRerack: false }))
+      return
+    }
     const sim = simRef.current! // 挂载首帧即初始化，重摆触发时恒非空
     if (gameState.rule === 'straight') {
       rerackStraight(sim, table, gameState.breakBallId)
@@ -321,21 +335,46 @@ export default function App() {
     // 依赖数组内无法用规则判别窄化（body 内已守卫），故在三元中取 onepocket 专属字段
   }, [gameState.rule === 'onepocket' ? gameState.spotFromPocket : undefined])
 
-  // spotPending 复位（一袋球开球进球/犯规杆进球摆回；Task 18 扩展斯诺克点位+分值降序）：
-  // 规则层在开球/犯规结算时把本杆进袋球写入 spotPending（不计分、球不消失），
-  // App 逐球 placeBall 到 footSpot（被占则最近空位），复位后清空列表。
-  // 单向权威（评审修正 #20）：guest 不执行复位，等 host 全量 balls 广播覆盖
+  // spotPending 复位（斯诺克开球/犯规杆彩球摆回点位；一袋球开球进球/犯规杆进球摆回 footSpot）
+  // 与斯诺克加赛黑球（replayBlack）物理复位：
+  // 规则层在结算时只标记（本杆进袋球写入 spotPending、平局黑球置 replayBlack），
+  // App 负责物理复位——斯诺克按彩球分值降序 + spotTargetPos 优先权（评审修正 #13/#12），
+  // 一袋球 footSpot（被占则最近空位，placeAtFootSpot 螺旋搜索）。复位后清空列表。
+  // 单向权威（评审修正 #20）：guest 不执行复位，等 host 全量 balls 广播覆盖。
+  // 真守卫（评审修正 #24）：旧周期复位不作用于重开后的新对局（同 needsRerack effect）。
+  // 依赖 [gameState]：每次状态变更都核对，守卫先返回，成本可忽略
   useEffect(() => {
     if (onlineRef.current?.role === 'guest') return
-    if (gameState.rule !== 'onepocket' || gameState.spotPending.length === 0) return
-    // 真守卫（评审修正 #24）：同 needsRerack effect
+    if (gameState.rule !== 'snooker' && gameState.rule !== 'onepocket') return
     const snapshot = gameState
     if (gameStateRef.current !== snapshot) return
     const sim = simRef.current!
-    for (const id of gameState.spotPending) placeAtFootSpot(sim, id)
-    setGameState((s) => (s.rule === 'onepocket' ? { ...s, spotPending: [] } : s))
-    // 依赖数组内无法用规则判别窄化（body 内已守卫），故在三元中取 onepocket 专属字段
-  }, [gameState.rule === 'onepocket' ? gameState.spotPending : undefined])
+    // 加赛（replayBlack）：黑球摆回点位、清标记；needsRerack 由 rerack effect 的
+    // 斯诺克分支一并清空（布局保留，不整局重建）；phase='free-ball' 保持——
+    // 白球 D 区摆放经 RULES.placeCueConstraint 分发（'snooker-d'）；scores 保留（R12，不得清零）
+    if (gameState.rule === 'snooker' && gameState.replayBlack) {
+      placeBall(sim, BLACK, SPOT_POS[BLACK])
+      setGameState((prev) => (prev.rule === 'snooker' ? { ...prev, replayBlack: false, needsRerack: false } : prev))
+      return
+    }
+    if (gameState.spotPending.length === 0) return
+    if (gameState.rule === 'snooker') {
+      // 关键（评审修正 #12）：occupied 编码"在台几何"——含白球（id 0）与全部在台球；
+      // 白球停在点位时，复位自动找下一顺位，否则 placeBall 重叠拒绝 → 彩球永久消失。
+      // 待复位彩球此刻 inPlay=false（已进袋），不入 occupied——自身点位视为空（Task 17 报告 #2）
+      const occupied: Record<number, boolean> = {}
+      for (const b of sim.balls) if (b.inPlay) occupied[b.id] = true
+      // 抢点竞态（评审修正 #13）：斯诺克按彩球分值降序复位（黑→粉→…→黄），
+      // 否则低分彩球可能先占掉高分彩球点位把黑球挤走
+      const pending = [...gameState.spotPending].sort((a, b) => (VALUE[b] ?? 0) - (VALUE[a] ?? 0))
+      for (const id of pending) {
+        if (placeBall(sim, id, spotTargetPos(id, occupied))) occupied[id] = true
+      }
+    } else {
+      for (const id of gameState.spotPending) placeAtFootSpot(sim, id)
+    }
+    setGameState((prev) => (prev.rule === 'snooker' || prev.rule === 'onepocket' ? { ...prev, spotPending: [] } : prev))
+  }, [gameState])
 
   // AI 回合：击球与自由球摆放
   // 花色未定（groups[1] === null）时 AI 按 'solid' 搜索线路——打进全色球即定花色，逻辑自洽
@@ -453,6 +492,7 @@ export default function App() {
         onRestart={onRestartClick}
         onMenu={onLeave}
         onStats={() => setStatsOpen(true)}
+        onSetFreeBall={onSetFreeBall}
         onlineStatus={online ? { status: online.status, roomCode: online.net.roomCode, peerLeft: online.peerLeft } : undefined}
         isHost={isHost}
       />
@@ -465,11 +505,10 @@ export default function App() {
         // 自由球（含白球在桌的非落袋犯规）与开球阶段都可摆放；否则非落袋犯规后玩家无法摆自由球
         cueInHand={!simRef.current!.balls[0].inPlay || gameState.phase === 'break' || gameState.phase === 'free-ball'}
         // 摆放约束经 RULES.placeCueConstraint 分发：八球/九球/十球行为与旧硬编码一致
-        // （break → 开球线后，free-ball/play → 任意位置）；14.1 的 free-ball 犯规为 D 区
-        // （开球线后，非任意位置自由球）——硬编码三元无法表达，必须走规则模块分发。
-        // 已登记规则实现只返回 'behind-head-string'/'free'（'snooker-d' 属未登记斯诺克，
-        // 接口声明含它故需窄化断言）
-        cueConstraint={ruleModule(gameState.rule).placeCueConstraint(gameState) as 'free' | 'behind-head-string'}
+        // （break → 开球线后，free-ball/play → 任意位置）；14.1 的 free-ball 犯规为开球线后；
+        // 斯诺克 break/free-ball 为 D 区（'snooker-d'，Task 16 引擎约束 + Task 18 接线）——
+        // 硬编码三元无法表达，必须走规则模块分发
+        cueConstraint={ruleModule(gameState.rule).placeCueConstraint(gameState)}
         onShotResolved={onShotResolved}
         onCuePlaced={onCuePlaced}
         onCallShot={onCallShot}

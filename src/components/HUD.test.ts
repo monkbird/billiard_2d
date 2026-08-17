@@ -37,4 +37,12 @@ describe('formatScore(比分按 rule 分发,八球 scores 契约保护)', () => 
     }
     expect(formatScore(g)).toBe('3 / 8')
   })
+
+  it('斯诺克显示真实比分(罚分制,如 57 : 45)', () => {
+    const g: GameState = {
+      ...base, rule: 'snooker', scores: [57, 45], redsLeft: 0, colorOn: 21,
+      freeBall: null, spotPending: [], currentColorIdx: 5, replayBlack: false
+    }
+    expect(formatScore(g)).toBe('57 : 45')
+  })
 })

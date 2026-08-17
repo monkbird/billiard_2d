@@ -306,6 +306,39 @@ body {
   border-color: rgba(255, 255, 255, 0.35);
   box-shadow: 0 0 6px rgba(74, 144, 217, 0.6);
 }
+/* 斯诺克信息条：红球剩余 + 目标色 + 自由球选择器（犯规结算自动指定最高分彩球，玩家可改选） */
+.snooker-info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 5px 16px;
+  background: rgba(22, 26, 20, 0.5);
+  border: 1px solid rgba(236, 228, 208, 0.1);
+  border-radius: 999px;
+  color: var(--brass-bright);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+.sn-target { color: var(--brass-dim); }
+.free-ball-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+}
+.free-ball-btn {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.free-ball-btn:hover { transform: scale(1.25); }
+.free-ball-btn.active {
+  box-shadow: 0 0 0 2px var(--brass), 0 0 8px rgba(201, 165, 92, 0.55);
+}
 
 /* ===== 结算 ===== */
 .game-over-overlay {

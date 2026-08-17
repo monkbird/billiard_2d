@@ -7,12 +7,13 @@ import * as nineball from './nineball'
 import * as tenball from './tenball'
 import * as straight from './straight'
 import * as onepocket from './onepocket'
+import * as snooker from './snooker'
 
 // 已落地实现的规则集合（阶段 0 仅八球；后续规则实现后逐项加入）。
 // 用该子集做映射类型而非 Record<Rule, ...>：Record 要求六种规则全部登记，
 // 阶段 0 无法满足；子集映射同时保证索引 RULES[state.rule] 返回该规则专属状态
 // （无需强转即可拿到 EightBallState 等具体形状）
-export type RegisteredRule = 'eightball' | 'nineball' | 'tenball' | 'straight' | 'onepocket'
+export type RegisteredRule = 'eightball' | 'nineball' | 'tenball' | 'straight' | 'onepocket' | 'snooker'
 
 export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rule: R }>> } = {
   eightball: {
@@ -59,6 +60,15 @@ export const RULES: { [R in RegisteredRule]: RuleModule<Extract<GameState, { rul
     rackBalls: onepocket.rackBalls,
     ballStyle: onepocket.ballStyle,
     placeCueConstraint: onepocket.placeCueConstraint
+  },
+  snooker: {
+    createGame: snooker.createGame,
+    applyShot: snooker.applyShot,
+    confirmCuePlaced: snooker.confirmCuePlaced,
+    legalTargets: snooker.legalTargets,
+    rackBalls: snooker.rackBalls,
+    ballStyle: snooker.ballStyle,
+    placeCueConstraint: snooker.placeCueConstraint
   }
 }
 

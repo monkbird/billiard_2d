@@ -18,6 +18,12 @@ const RULE_LABEL: Partial<Record<GameState['rule'], string>> = {
 // 袋口下标 → 方位名：按 table.pockets 顺序 [左上, 右上, 左下, 右下, 上中, 下中]
 export const POCKET_LABEL: Record<number, string> = { 0: '左上', 1: '右上', 2: '左下', 3: '右下', 4: '上中', 5: '下中' }
 
+// 斯诺克彩球色名/色值（id 16-21 黄→黑，与 snooker.ts SN_COLORS 一致）：
+// HUD 目标色显示 + 自由球选择器色块按钮
+const SN_COLOR_SEQ = [16, 17, 18, 19, 20, 21] as const
+const SN_COLOR_LABEL: Record<number, string> = { 16: '黄', 17: '绿', 18: '棕', 19: '蓝', 20: '粉', 21: '黑' }
+const SN_COLOR_HEX: Record<number, string> = { 16: '#f5cd1e', 17: '#1e9e3a', 18: '#8b5a2b', 19: '#1e5fe0', 20: '#f078b8', 21: '#1a1a1a' }
+
 // 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球 scores 为街机大额积分
 // （如 1200，含连杆/反弹奖励），其余玩法为正规分（7:0、57:45），禁止跨玩法套用同一格式化。
 // 种子实现：八球/九球/十球均显示双方分数；14.1 显示进度（当前分 / 150 目标）；
@@ -34,17 +40,20 @@ export function formatScore(gameState: GameState): string {
       return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
     case 'onepocket':
       return `${a} / ${gameState.ballsToWin[0]}` // 一袋球：进度侧（先到 8 胜，允许负分）
+    case 'snooker':
+      return `${a} : ${b}` // 斯诺克：真实比分（罚分制，非进度）
     default:
-      return `${a} : ${b}` // 未登记玩法兜底（斯诺克登记后细化）
+      return `${a} : ${b}` // 兜底
   }
 }
 
-export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onlineStatus, isHost }: {
+export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onSetFreeBall, onlineStatus, isHost }: {
   gameState: GameState
   settings: Settings
   onRestart: () => void
   onMenu: () => void
   onStats: () => void
+  onSetFreeBall?: (id: number) => void  // 斯诺克自由球改选（HUD 色块按钮 → App 写 gameState.freeBall）
   onlineStatus?: { status: NetStatus; roomCode: string; peerLeft: boolean }
   isHost?: boolean
 }) {
@@ -53,6 +62,13 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   const p2Label = isAI
     ? `AI（${settings.difficulty === 'easy' ? '简单' : settings.difficulty === 'medium' ? '中等' : '困难'}）`
     : onlineStatus ? '对方' : '玩家 2'
+  // 斯诺克目标色：colorOn 优先（进红后=黑、彩球阶段=当前彩球）；红球阶段 colorOn=null → 红；
+  // 红球清完后按颜色顺序索引推导（与 snooker.ts currentTarget 同构）
+  const snooker = gameState.rule === 'snooker' ? gameState : null
+  const snookerTargetId = snooker
+    ? snooker.colorOn ?? (snooker.redsLeft > 0 ? null : (SN_COLOR_SEQ[snooker.currentColorIdx] ?? null))
+    : null
+  const snookerTargetLabel = snookerTargetId === null ? '红' : SN_COLOR_LABEL[snookerTargetId]
   // 袋口归属图（一袋球）：六个袋口小圆点按台面方位排布（上排 0/4/1、下排 2/5/3），
   // 玩家 0 选中标红、玩家 1 标蓝、未选灰色
   const pocketCls = (i: number) =>
@@ -83,7 +99,10 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
       <div key={i} className={`player-box ${active ? 'active' : ''}`}>
         <span className="player-name">{label}</span>
         <span className="player-group">
-          {myCall ?? (group ? GROUP_LABEL[group] : isEight ? '未定' : nextTarget !== null ? `下一目标球:${nextTarget}` : RULE_LABEL[gameState.rule] ?? '—')}
+          {myCall ?? (group ? GROUP_LABEL[group] : isEight ? '未定'
+            : gameState.rule === 'snooker' ? `目标:${snookerTargetLabel}`
+            : nextTarget !== null ? `下一目标球:${nextTarget}`
+            : RULE_LABEL[gameState.rule] ?? '—')}
         </span>
         <span className="player-balls">
           {isEight &&
@@ -132,6 +151,29 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
             <i className={pocketCls(5)} />
             <i className={pocketCls(3)} />
           </div>
+        </div>
+      )}
+      {/* 斯诺克信息条：红球剩余 + 目标色；自由球选择器（犯规结算自动指定最高分彩球，玩家可改选） */}
+      {snooker && (
+        <div className="snooker-info" aria-label="斯诺克信息">
+          <span>红球剩余 {snooker.redsLeft}</span>
+          <span className="sn-target">目标:{snookerTargetLabel}</span>
+          {snooker.freeBall !== null && (
+            <span className="free-ball-picker" aria-label="自由球选择">
+              自由球:
+              {SN_COLOR_SEQ.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`free-ball-btn ${snooker.freeBall === id ? 'active' : ''}`}
+                  style={{ background: SN_COLOR_HEX[id] }}
+                  onClick={() => onSetFreeBall?.(id)}
+                  aria-label={`指定${SN_COLOR_LABEL[id]}球当红球`}
+                  title={`指定${SN_COLOR_LABEL[id]}球当红球`}
+                />
+              ))}
+            </span>
+          )}
         </div>
       )}
       <div className="message">

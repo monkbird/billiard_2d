@@ -5,7 +5,11 @@
 // 红球清完按 COLOR_SEQ 顺序打彩(currentColorIdx 推进),不再复位;
 // 犯规罚分 4 起,按最高相关球(VALUE[first]/VALUE[colorOn]/VALUE[进袋彩球])上浮,加给对方;
 // 白球处置区分两类:in-off(白球进袋)→ phase 'free-ball' 对方 D 区手摆;普通犯规 → 白球原位,
-// phase 保持 'play' 对方从原位击球(规则层不设 freeBall——由 Task 18 App 层按白球是否被斯诺克判定);
+// phase 保持 'play' 对方从原位击球;
+// free ball(计划 Task 18 接线):犯规结算自动指定最高分彩球(BLACK)当自由球——2D 简化,
+// 不判定"是否被斯诺克"(引擎无法评估遮挡),红球未清(redsLeft>0)即授予;玩家可经 HUD 改选;
+// 彩球阶段(redsLeft=0)犯规不授予——规则层只实现红球语义的自由球(彩球当红球打),
+// 彩球阶段指定会打乱彩球顺序推进(进黑直接触发终局判定),故保持无自由球;
 // free ball:legalTargets = [指定彩球, ...在台红球](指定彩球与真红球并列合法首碰,借球线路保留);
 // 指定彩球当红球打,进袋记 1 分后 spotPending 复位;
 // 平局黑球:彩球阶段黑球进袋后双方同分 → replayBlack + needsRerack + phase 'free-ball'
@@ -46,8 +50,9 @@ const SN_COLORS: Record<number, string> = {
 }
 
 // 斯诺克变体状态:redsLeft 红球剩余、colorOn 当前目标彩球(红球阶段 null/进红后为简化目标 BLACK)、
-// freeBall 指定彩球(当红球打,进袋记 1 分后复位)、spotPending 待复位彩球、
-// currentColorIdx 红球清完后彩球顺序推进(0-5 黄→黑)、replayBlack 平局黑球加赛标记
+// freeBall 指定彩球(当红球打,进袋记 1 分后复位;犯规结算自动指定 BLACK,玩家可改选)、
+// spotPending 待复位彩球、currentColorIdx 红球清完后彩球顺序推进(0-5 黄→黑)、
+// replayBlack 平局黑球加赛标记
 export interface SnookerState extends BaseGameState {
   rule: 'snooker'
   scores: [number, number]
@@ -162,7 +167,9 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
       redsLeft,
       pocketed: [...state.pocketed, ...redsPotted],
       spotPending: [...state.spotPending, ...colorsPotted],
-      freeBall: null,
+      // 自由球自动指定最高分彩球(黑)当红球(Task 18 接线,计划规定):
+      // 红球未清即授予;彩球阶段不授予(规则层仅实现红球语义,见模块头注释)
+      freeBall: redsLeft > 0 ? BLACK : null,
       // 换人重置:红球未清 colorOn 归 null;彩球阶段(redsLeft=0)保持推进值
       colorOn: redsLeft > 0 ? null : state.colorOn,
       currentPlayer: opp,

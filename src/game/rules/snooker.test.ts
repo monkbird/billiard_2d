@@ -182,6 +182,16 @@ describe('犯规与罚分', () => {
 })
 
 describe('free ball', () => {
+  it('犯规结算自动指定最高分彩球(黑)当自由球(Task 18:计划规定,玩家可经 HUD 改选)', () => {
+    const n = applyShot(play, { firstContactId: null, railContact: false, railAfterContact: false, pocketedIds: [] })
+    expect(n.freeBall).toBe(BLACK)
+    expect(n.phase).toBe('play') // 普通犯规同样给自由球资格(红球阶段)
+  })
+  it('自由球资格在合法杆结算后清空(一杆机会)', () => {
+    const g = { ...play, freeBall: YELLOW, redsLeft: 2 } as SnookerState
+    const n = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [1] })
+    expect(n.freeBall).toBeNull()
+  })
   it('free ball:指定彩球当红球打,进袋记 1 分后复位', () => {
     const g = { ...play, freeBall: YELLOW, redsLeft: 2 } as SnookerState
     const n = applyShot(g, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] })

@@ -395,7 +395,7 @@ interface GameCanvasProps {
   controlMode: 'drag' | 'point'      // 操作方式
   enabled: boolean                   // 是否允许输入（回合等待中才 true）
   cueInHand: boolean                 // 自由球/开球摆放模式（白球掉袋或 phase==='break' 时 true）
-  cueConstraint: 'free' | 'behind-head-string'
+  cueConstraint: 'free' | 'behind-head-string' | 'snooker-d'  // 摆放约束（'snooker-d' = 斯诺克 D 区半圆，Task 16 引擎）
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
   onCallShot?: (call: { ballId: number; pocket: number } | null) => void  // 袋口点击声明（十球/14.1 play 阶段）
@@ -626,8 +626,10 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
           return
         }
         // 摆放后确认即离开 free-ball，不会死锁；break 阶段摆放不流转阶段，
-        // 故仅首次抓球为摆放（placedOnce），之后转为正常瞄准
-        const isBreak = cueConstraintRef.current === 'behind-head-string'
+        // 故仅首次抓球为摆放（placedOnce），之后转为正常瞄准。
+        // 按 phase 而非约束值判定（Task 18）：'snooker-d' 同时覆盖 break（需首抓语义）
+        // 与 replayBlack 加赛 free-ball（白球仍在台、需自由拾取摆回 D 区）两种阶段
+        const isBreak = gameStateRef.current.phase === 'break'
         if (vDist(p, cue.pos) < cue.radius * 3 && (!isBreak || !placedOnceRef.current)) {
           placingRef.current = true
           cue.pos = p
