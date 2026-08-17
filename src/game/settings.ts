@@ -16,7 +16,8 @@ export const DEFAULT_SETTINGS: Settings = { mode: 'ai', difficulty: 'medium', co
 const KEY = 'billiard2d.settings.v1'
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard']
-const ALL_RULES: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
+// 玩法白名单单一来源：match.ts 的 RULE_IDS、StatsPanel 的 RULE_FILTERS 均由此派生，防双列表漂移
+export const ALL_RULES: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
 
 export function loadSettings(): Settings {
   try {

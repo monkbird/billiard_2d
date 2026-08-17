@@ -499,6 +499,32 @@ body {
   padding-bottom: 6px;
   margin-bottom: 2px;
 }
+/* 战绩筛选行：标题 + 玩法下拉同排（分隔线移到行容器，h3 自身不再画线） */
+.rec-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+.rec-head-row .rec-head {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+.rec-filter {
+  padding: 5px 10px;
+  border: 1px solid rgba(236, 228, 208, 0.16);
+  border-radius: 8px;
+  background: rgba(22, 26, 20, 0.92);
+  color: var(--cream);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.18s, color 0.18s;
+}
+.rec-filter:hover { border-color: var(--brass); }
+.rec-filter option { background: #171b15; color: var(--cream); }
 .ach-group { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .ach-group-head {
   display: flex;

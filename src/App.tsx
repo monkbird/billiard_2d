@@ -5,6 +5,7 @@ import Menu from './components/Menu'
 import OnlineMenu from './components/OnlineMenu'
 import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
+import { DEFAULT_SETTINGS } from './game/settings'
 import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeBall, placeCueBall, shoot } from './game/physics/engine'
 import { createTable, FOOT_POCKET_INDICES } from './game/table'
@@ -71,7 +72,8 @@ function ruleModule(rule: Rule): RuleModule<GameState> {
 
 export default function App() {
   const [screen, setScreen] = useState<'menu' | 'game'>('menu')
-  const [settings, setSettings] = useState<Settings>({ mode: 'ai', difficulty: 'medium', control: 'drag', sound: true, rule: 'eightball' })
+  // 初始设置取自 settings.ts 的 DEFAULT_SETTINGS（单一来源，与 loadSettings 兜底同源）
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const rule = resolveRule(settings.rule)
   const [gameState, setGameState] = useState<GameState>(() => RULES[rule].createGame('ai'))
   const [statsOpen, setStatsOpen] = useState(false)
@@ -180,7 +182,8 @@ export default function App() {
       setOnline(null)
       setScreen('menu')
     }
-  }, [resetGame, rule])
+    // 闭包不再读取组件内 rule 变量（全部经 onlineRef/simRef/gameStateRef 取最新值），依赖仅 resetGame
+  }, [resetGame])
 
   // 联机对局：host 权威 + guest 乐观
   const startOnline = useCallback((role: 'host' | 'guest', room = '', wsUrl?: string, selectedRule?: Rule) => {
@@ -356,7 +359,9 @@ export default function App() {
   // 从犯规者 pocketedBy 弹一颗球 placeBall 到 footSpot（被占则最近空位），
   // 并把该球 id 从 pocketed 与 pocketedBy 移除（球回台面，不再计入已进袋）。
   // 犯规结算后 currentPlayer 已是对方 → 犯规者 = 1 - currentPlayer
+  // 单向权威（与 spotPending effect 对称）：guest 不执行复位，等 host 全量 balls 广播覆盖
   useEffect(() => {
+    if (onlineRef.current?.role === 'guest') return
     if (gameState.rule !== 'onepocket' || !gameState.spotFromPocket) return
     // 真守卫（评审修正 #24）：旧周期复位不作用于重开后的新对局（同 needsRerack effect）
     const snapshot = gameState

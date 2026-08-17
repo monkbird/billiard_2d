@@ -161,7 +161,9 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
           {snooker.freeBall !== null && (
             <span className="free-ball-picker" aria-label="自由球选择">
               自由球:
-              {SN_COLOR_SEQ.map((id) => (
+              {/* 只显示在台彩球：pocketed 含已永久离台的彩球（彩球阶段清完的球不可再指定）；
+                  红球阶段彩球进袋即复位不入 pocketed → 6 色全部可指定 */}
+              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id)).map((id) => (
                 <button
                   key={id}
                   type="button"

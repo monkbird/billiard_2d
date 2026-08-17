@@ -1,6 +1,7 @@
 // 单局统计：跨杆累计（犯规/连杆/进球/开球绝杀/分差），供对局记录与成就判定使用。
 // 统计与规则状态（GameState）分离——applyShot 保持纯规则流转，累计在 App 层逐杆调用
 import { ballGroup } from '../types'
+import { ALL_RULES } from '../settings'
 import type { GameState, Rule, ShotOutcome } from '../rules/types'
 
 export interface MatchStats {
@@ -108,8 +109,8 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   stats.maxLead[me] = Math.max(stats.maxLead[me], lead)
 }
 
-// 玩法白名单（normalizeRecord 校验用；与 settings.ts 的 ALL_RULES 同序）
-const RULE_IDS: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
+// 玩法白名单（normalizeRecord 校验用；单一来源 = settings.ts 的 ALL_RULES，防双列表漂移）
+const RULE_IDS: Rule[] = ALL_RULES
 
 // 兼容旧存档/脏数据：v1 存档（仅八球时代）无 rule 字段，缺失或非法值一律回退 eightball。
 // 遵循 storage.ts 的容错校验模式——非法值取默认，不抛错。

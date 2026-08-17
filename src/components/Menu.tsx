@@ -19,6 +19,16 @@ export const RULES_LABEL: Record<Rule, string> = {
   onepocket: '一袋球'
 }
 
+// 玩法一句话提示：菜单底部提示随当前选中玩法切换（原静态八球文案，各玩法核心规则浓缩）
+const RULE_HINT: Record<Rule, string> = {
+  eightball: '开球后首个进袋球定花色 · 打进己方球继续 · 犯规对方自由球 · 8 号最后打进获胜',
+  nineball: '顺序击打最小号 · 先打进 9 号获胜',
+  tenball: '按序击球并声明袋口 · 错袋失机',
+  snooker: '红彩交替 · 罚分给对方 · 彩球复位',
+  straight: '任何球均可 · 叫球叫袋 · 150 分胜',
+  onepocket: '只进自己认领的袋口 · 先 8 颗胜'
+}
+
 export default function Menu({ onStart, onStats, onOnline }: {
   onStart: (s: Settings) => void
   onStats: () => void
@@ -95,7 +105,7 @@ export default function Menu({ onStart, onStats, onOnline }: {
         <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
         <button className="stats-btn" onClick={onOnline}>局域网联机</button>
       </div>
-      <p className="menu-hint">规则：开球后首个进袋球定花色 · 打进己方球继续 · 犯规对方自由球 · 8 号最后打进获胜</p>
+      <p className="menu-hint">规则：{RULE_HINT[rule]}</p>
     </div>
   )
 }

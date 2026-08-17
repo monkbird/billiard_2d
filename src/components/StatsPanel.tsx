@@ -3,6 +3,7 @@ import { ACHIEVEMENTS, achievementGroup } from '../game/stats/achievements'
 import type { AchievementDef } from '../game/stats/achievements'
 import type { MatchRecord } from '../game/stats/match'
 import { loadStats } from '../game/stats/storage'
+import { ALL_RULES } from '../game/settings'
 import type { Rule } from '../game/rules/types'
 
 const MODE_LABEL = { ai: '对战 AI', pvp: '双人对战' } as const
@@ -11,7 +12,8 @@ const CATS: ('生涯' | '技巧' | '高分·AI')[] = ['生涯', '技巧', '高�
 const RULE_LABEL: Record<Rule, string> = {
   eightball: '黑八', nineball: '九球', tenball: '十球', snooker: '斯诺克', straight: '14.1', onepocket: '一袋球'
 }
-const RULE_FILTERS: Rule[] = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket']
+// 筛选选项派生自 settings.ts 的 ALL_RULES（单一来源；"全部"选项保留在 JSX 中，UI 不变）
+const RULE_FILTERS: Rule[] = ALL_RULES
 
 function recordLine(r: MatchRecord): string {
   const win = r.winner === null ? '平局' : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
