@@ -32,8 +32,10 @@ export function formatScore(gameState: GameState): string {
       return `${a} : ${b}` // 局内积分（Rack 胜负制，比分仅供 HUD）
     case 'straight':
       return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
+    case 'onepocket':
+      return `${a} / ${gameState.ballsToWin[0]}` // 一袋球：进度侧（先到 8 胜，允许负分）
     default:
-      return `${a} : ${b}` // 未登记玩法兜底（斯诺克/一袋球登记后细化）
+      return `${a} : ${b}` // 未登记玩法兜底（斯诺克登记后细化）
   }
 }
 
@@ -51,6 +53,12 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   const p2Label = isAI
     ? `AI（${settings.difficulty === 'easy' ? '简单' : settings.difficulty === 'medium' ? '中等' : '困难'}）`
     : onlineStatus ? '对方' : '玩家 2'
+  // 袋口归属图（一袋球）：六个袋口小圆点按台面方位排布（上排 0/4/1、下排 2/5/3），
+  // 玩家 0 选中标红、玩家 1 标蓝、未选灰色
+  const pocketCls = (i: number) =>
+    gameState.rule === 'onepocket'
+      ? gameState.pockets[0] === i ? 'pocket-dot p0' : gameState.pockets[1] === i ? 'pocket-dot p1' : 'pocket-dot'
+      : 'pocket-dot'
   // 本端回合判定（叫袋提示仅当前击球者需要看）
   const myTurn = settings.mode === 'ai'
     ? gameState.currentPlayer === 0
@@ -83,8 +91,12 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
               <i key={k} className={`ball-dot ${group === 'stripe' ? 'stripe' : ''}`} />
             ))}
         </span>
-        {/* 14.1 显示进度（当前分 / 150 目标），其余玩法显示原始分 */}
-        <span className="player-score">{gameState.rule === 'straight' ? `${gameState.scores[i]} / ${gameState.target}` : gameState.scores[i]}</span>
+        {/* 14.1 显示进度（当前分 / 150 目标）；一袋球显示进度（当前分 / 8）；其余玩法显示原始分 */}
+        <span className="player-score">
+          {gameState.rule === 'straight' ? `${gameState.scores[i]} / ${gameState.target}`
+            : gameState.rule === 'onepocket' ? `${gameState.scores[i]} / ${gameState.ballsToWin[i]}`
+            : gameState.scores[i]}
+        </span>
       </div>
     )
   }
@@ -108,6 +120,20 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
         <button className="hud-btn" onClick={onStats}>成就</button>
         <button className="hud-btn" onClick={onRestart}>重开</button>
       </div>
+      {gameState.rule === 'onepocket' && (
+        <div className="pocket-diagram" aria-label="袋口归属">
+          <div className="pocket-row">
+            <i className={pocketCls(0)} />
+            <i className={pocketCls(4)} />
+            <i className={pocketCls(1)} />
+          </div>
+          <div className="pocket-row">
+            <i className={pocketCls(2)} />
+            <i className={pocketCls(5)} />
+            <i className={pocketCls(3)} />
+          </div>
+        </div>
+      )}
       <div className="message">
         {needCall
           ? '请先点击袋口声明目标袋'

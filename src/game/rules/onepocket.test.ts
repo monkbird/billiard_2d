@@ -31,6 +31,13 @@ describe('onepocket', () => {
     expect(pickPocket(g, 0).pockets[0]).toBeNull() // 袋 0(左上)不可选,拒绝
   })
 
+  it('同袋冲突:对方已选该袋口时拒绝(共袋会破坏计分归属)', () => {
+    const g = createGame('ai')
+    const g1 = pickPocket(g, 1)
+    expect(pickPocket(g1, 1).pockets[1]).toBeNull() // 玩家 1 不能选玩家 0 已占的袋
+    expect(pickPocket(g1, 3).pockets[1]).toBe(3)    // 选另一 foot 袋正常进入 break
+  })
+
   it('双方选袋完成进入 break', () => {
     const g = createGame('ai')
     const g1 = pickPocket(g, 1)

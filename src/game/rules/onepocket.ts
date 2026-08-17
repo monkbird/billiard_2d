@@ -51,12 +51,15 @@ export function createGame(mode: MatchMode): OnePocketState {
 }
 
 // 选袋:仅 foot 端两角袋可选(非 foot 袋拒绝,状态原样返回);
-// 当前玩家选后写 pockets[currentPlayer] 并换人;两袋都定 → phase 'break',玩家 0 开球
+// 当前玩家选后写 pockets[currentPlayer] 并换人;两袋都定 → phase 'break',玩家 0 开球。
+// 同袋冲突防御(Task 15 自审补充):对方已选该袋口时拒绝——双方共袋会使进袋球恒按
+// myPocket 归属,对方袋永远无法得分(pocketedBy 计分归属模型假设两袋互斥),对局失衡
 export function pickPocket(state: OnePocketState, pocketIndex: number): OnePocketState {
   if (state.phase !== 'pick-pocket') return state
   if (!(FOOT_POCKETS as readonly number[]).includes(pocketIndex)) return state
   const me = state.currentPlayer
   if (state.pockets[me] !== null) return state
+  if (state.pockets[1 - me] === pocketIndex) return state
   const pockets: [number | null, number | null] = [...state.pockets]
   pockets[me] = pocketIndex
   if (pockets[0] !== null && pockets[1] !== null) {

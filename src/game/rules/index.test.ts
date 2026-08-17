@@ -20,4 +20,8 @@ describe('RULES 注册表', () => {
   it('straight 已登记', () => {
     expect(RULES.straight.createGame('ai').rule).toBe('straight')
   })
+
+  it('onepocket 已登记', () => {
+    expect(RULES.onepocket.createGame('ai').rule).toBe('onepocket')
+  })
 })

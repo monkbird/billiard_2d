@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Simulation } from '../game/physics/engine'
 import { isSettled, placeCueBall, shoot, stepSimulation } from '../game/physics/engine'
-import { createTable } from '../game/table'
+import { createTable, FOOT_POCKET_INDICES } from '../game/table'
 import type { TableGeom } from '../game/table'
 import type { Ball } from '../game/types'
 import { RULES } from '../game/rules'
@@ -399,6 +399,7 @@ interface GameCanvasProps {
   onShotResolved: (outcome: ShotOutcome) => void   // 停稳后回调
   onCuePlaced: (pos: Vec2) => void  // 摆放成功回调
   onCallShot?: (call: { ballId: number; pocket: number } | null) => void  // 袋口点击声明（十球/14.1 play 阶段）
+  onPickPocket?: (pocketIndex: number) => void  // 选袋点击（一袋球 pick-pocket 阶段，仅 foot 端两袋）
   onFire?: (dir: Vec2, power: number, tip: { x: number; y: number }, call?: { ballId: number; pocket: number } | null) => void  // fire() 中 shoot 之后调用（乐观模拟同步通知）；call 为击球瞬间的 UI 声明
   sound: SoundFX                     // 帧内新事件时触发音效
 }
@@ -410,7 +411,7 @@ const CALL_HOVER_PAD = 20
 
 interface AimState { dir: Vec2; power: number; dragging: boolean; tip: { x: number; y: number } }
 
-export default function GameCanvas({ sim, rule, gameState, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onCallShot, onFire, sound }: GameCanvasProps) {
+export default function GameCanvas({ sim, rule, gameState, controlMode, enabled, cueInHand, cueConstraint, onShotResolved, onCuePlaced, onCallShot, onPickPocket, onFire, sound }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const aimRef = useRef<AimState | null>(null)
   const predRef = useRef<PredictionResult | null>(null)
@@ -480,9 +481,18 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   }
 
   // 鼠标下的袋口（叫袋交互）：十球/14.1 的 play 阶段返回命中下标，其余返回 null
-  // （14.1 开球非叫球、free-ball 无进球——break/free-ball 阶段免声明，与十球同门控）
+  // （14.1 开球非叫球、free-ball 无进球——break/free-ball 阶段免声明，与十球同门控）。
+  // 一袋球 pick-pocket 阶段：仅 foot 端两角袋（1/3）可点/hover，其余袋口返回 null（禁点）
   const pocketIndexAt = (p: { x: number; y: number }): number | null => {
     const g = gameStateRef.current
+    if (g.rule === 'onepocket' && g.phase === 'pick-pocket') {
+      for (let i = 0; i < sim.table.pockets.length; i++) {
+        if (!(FOOT_POCKET_INDICES as readonly number[]).includes(i)) continue
+        const pk = sim.table.pockets[i]
+        if (vDist(p, pk.pos) < pk.radius + CALL_HOVER_PAD) return i
+      }
+      return null
+    }
     if ((g.rule !== 'tenball' && g.rule !== 'straight') || g.phase !== 'play') return null
     for (let i = 0; i < sim.table.pockets.length; i++) {
       const pk = sim.table.pockets[i]
@@ -531,6 +541,9 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   const fire = () => {
     const aim = aimRef.current
     if (!aim || !enabledRef.current) return
+    // 选袋阶段禁击球：inputEnabled 在 pick-pocket 为 true（允许点袋口），
+    // 出杆必须在此拦截（drag 模式 mouseup / point 模式 click 都会走 fire）
+    if (gameStateRef.current.phase === 'pick-pocket') return
     if (aim.power <= 0.1) {
       // 力度不足被拒：清掉残留瞄准，避免幽灵预瞄线与下一次误击球
       aimRef.current = null
@@ -592,10 +605,13 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       // 声明后拖拽瞄准中改选/取消袋口同样走此分支（mouseup 由 pocketClickPendingRef 消费，不误击球）
       const pocketIdx = pocketIndexAt(p)
       if (pocketIdx !== null) {
-        declarePocket(pocketIdx)
+        if (gameStateRef.current.rule === 'onepocket') onPickPocket?.(pocketIdx)
+        else declarePocket(pocketIdx)
         pocketClickPendingRef.current = true
         return
       }
+      // 选袋阶段：非袋口点击一律忽略（禁瞄准/禁摆放/禁击球，仅袋口点击有效）
+      if (gameStateRef.current.phase === 'pick-pocket') return
       const cue = sim.balls[0]
       if (cueInHandRef.current) {
         // 摆放分支同样受 enabled 门控：AI 回合思考窗口内玩家不得抓球/摆球
@@ -643,6 +659,8 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
         return
       }
       if (!enabledRef.current) return
+      // 选袋阶段：只追踪 hover 不建立瞄准（防误导球杆，击球另有 fire 守卫拦截）
+      if (gameStateRef.current.phase === 'pick-pocket') return
       if (controlMode === 'drag') {
         if (aimRef.current?.dragging) updateAim(p)
       } else {
@@ -772,6 +790,56 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
             ctx.lineWidth = 4
             ctx.beginPath()
             ctx.arc(MARGIN + pk.pos.x, MARGIN + pk.pos.y, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+          }
+        }
+        const hp = hoverPocketRef.current
+        if (hp !== null) {
+          const pk = sim.table.pockets[hp]
+          if (pk) {
+            ctx.strokeStyle = 'rgba(130, 225, 170, 0.9)'
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(MARGIN + pk.pos.x, MARGIN + pk.pos.y, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+          }
+        }
+      }
+      // 选袋阶段（一袋球 pick-pocket）袋口提示：
+      // foot 端两袋（1/3）黄铜圈高亮可点，已选袋口实心填充归属色（玩家 0 红、玩家 1 蓝）；
+      // 其余袋口（0/2/4/5）灰圈 + 灰叉禁点；hover 可选袋口画绿色高亮圈
+      if (gs.rule === 'onepocket' && gs.phase === 'pick-pocket') {
+        for (let i = 0; i < sim.table.pockets.length; i++) {
+          const pk = sim.table.pockets[i]
+          const px = MARGIN + pk.pos.x
+          const py = MARGIN + pk.pos.y
+          if ((FOOT_POCKET_INDICES as readonly number[]).includes(i)) {
+            ctx.strokeStyle = 'rgba(236, 212, 155, 0.95)'
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(px, py, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+            if (gs.pockets[0] === i || gs.pockets[1] === i) {
+              ctx.fillStyle = gs.pockets[0] === i ? 'rgba(217, 83, 79, 0.55)' : 'rgba(74, 144, 217, 0.55)'
+              ctx.beginPath()
+              ctx.arc(px, py, pk.radius * 0.72, 0, Math.PI * 2)
+              ctx.fill()
+            }
+          } else {
+            ctx.strokeStyle = 'rgba(120, 122, 118, 0.45)'
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.arc(px, py, pk.radius * 0.85, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.moveTo(px - 6, py - 6)
+            ctx.lineTo(px + 6, py + 6)
+            ctx.moveTo(px + 6, py - 6)
+            ctx.lineTo(px - 6, py + 6)
             ctx.stroke()
             ctx.lineWidth = 2
           }

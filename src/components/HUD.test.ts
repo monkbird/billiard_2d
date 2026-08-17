@@ -29,4 +29,12 @@ describe('formatScore(比分按 rule 分发,八球 scores 契约保护)', () => 
     const g: GameState = { ...base, rule: 'straight', scores: [12, 8], target: 150, breakBallId: null, called: null }
     expect(formatScore(g)).toBe('12 / 150')
   })
+
+  it('一袋球显示进度分(当前分 / 8,允许负分)', () => {
+    const g: GameState = {
+      ...base, rule: 'onepocket', scores: [3, -1], pockets: [1, 3],
+      ballsToWin: [8, 8], pocketedBy: [[], []], spotFromPocket: false, spotPending: []
+    }
+    expect(formatScore(g)).toBe('3 / 8')
+  })
 })

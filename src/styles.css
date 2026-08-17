@@ -276,6 +276,36 @@ body {
   letter-spacing: 0.14em;
   white-space: nowrap;
 }
+/* 袋口归属图（一袋球）：上排 0/4/1、下排 2/5/3，玩家 0 红、玩家 1 蓝、未选灰（与 GameCanvas 归属色一致） */
+.pocket-diagram {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 14px;
+  background: rgba(22, 26, 20, 0.5);
+  border: 1px solid rgba(236, 228, 208, 0.1);
+  border-radius: 10px;
+}
+.pocket-row { display: flex; gap: 16px; }
+.pocket-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(150, 150, 150, 0.35);
+  border: 1px solid rgba(236, 228, 208, 0.2);
+  display: inline-block;
+}
+.pocket-dot.p0 {
+  background: #d9534f;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 6px rgba(217, 83, 79, 0.6);
+}
+.pocket-dot.p1 {
+  background: #4a90d9;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 6px rgba(74, 144, 217, 0.6);
+}
 
 /* ===== 结算 ===== */
 .game-over-overlay {

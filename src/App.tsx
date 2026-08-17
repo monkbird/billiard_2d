@@ -6,12 +6,13 @@ import OnlineMenu from './components/OnlineMenu'
 import StatsPanel from './components/StatsPanel'
 import type { Settings } from './components/Menu'
 import { SoundFX } from './game/audio/sound'
-import { createSimulation, placeCueBall, shoot } from './game/physics/engine'
-import { createTable } from './game/table'
+import { createSimulation, placeBall, placeCueBall, shoot } from './game/physics/engine'
+import { createTable, FOOT_POCKET_INDICES } from './game/table'
 import { RULES, isRegisteredRule } from './game/rules'
 import type { RegisteredRule, RuleModule } from './game/rules'
 import { countRemaining } from './game/rules/eightball'
 import { rerackStraight } from './game/rules/straight'
+import { pickPocket } from './game/rules/onepocket'
 import type { GameState } from './game/rules/types'
 import type { Rule, ShotOutcome } from './game/rules/types'
 import { chooseAIShot, chooseBreakShot } from './game/ai/aiPlayer'
@@ -26,6 +27,24 @@ import type { Vec2 } from './game/physics/vec'
 import type { Simulation } from './game/physics/engine'
 
 const table = createTable()
+
+// 一袋球拿球/开球进球复位到置球点：优先 footSpot，被占则以其为中心向外正方形螺旋
+// 找最近空位（步长 = 球半径，上限 40 圈——900×450 台面离 footSpot 最远角约 34 圈，足够覆盖）。
+// placeBall 失败不改动球状态，逐点探测安全；一袋球最多 15 球在台，必存在空位
+function placeAtFootSpot(sim: Simulation, id: number): boolean {
+  if (placeBall(sim, id, { ...table.footSpot })) return true
+  const step = table.ballRadius
+  for (let ring = 1; ring <= 40; ring++) {
+    // 顺时针正方形螺旋四边：顶边左→右、右边上→下、底边右→左、左边下→上
+    for (let k = -ring; k < ring; k++) {
+      if (placeBall(sim, id, { x: table.footSpot.x + k * step, y: table.footSpot.y - ring * step })) return true
+      if (placeBall(sim, id, { x: table.footSpot.x + ring * step, y: table.footSpot.y + k * step })) return true
+      if (placeBall(sim, id, { x: table.footSpot.x - k * step, y: table.footSpot.y + ring * step })) return true
+      if (placeBall(sim, id, { x: table.footSpot.x - ring * step, y: table.footSpot.y - k * step })) return true
+    }
+  }
+  return false
+}
 
 // 联机 WebSocket 地址：开发时 location.hostname 为 localhost/局域网 IP；生产部署由用户改端口。
 // https 部署必须用 wss://，否则 WebSocket 被混合内容拦截（旧实现恒为 ws://）
@@ -229,6 +248,14 @@ export default function App() {
     setGameState((prev) => (prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: call } : prev)
   }, [])
 
+  // 选袋回调（一袋球 pick-pocket 阶段 GameCanvas 袋口点击触发）：规则层 pickPocket 处理
+  // 流转（非 foot 袋/同袋冲突/重复选择均已在规则层拒绝）。
+  // Task 20/21：联机 guest 需追加 sendPeer({ type: 'pick-pocket', pocketIndex }) 同步 host
+  // （协议层 PeerMsg 待扩展，届时在此处加 send 守卫）
+  const onPickPocket = useCallback((pocketIndex: number) => {
+    setGameState((prev) => (prev.rule === 'onepocket' ? pickPocket(prev as never, pocketIndex) as GameState : prev))
+  }, [])
+
   // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）。
   // call 为击球瞬间的 UI 声明（GameCanvas 传入）：写入 currentShotCallRef 与 React 时序解耦，
   // 并随 shot 消息发送给 host（host 权威结算侧消费，Task 21 接线）
@@ -262,11 +289,70 @@ export default function App() {
     setGameState((s) => ({ ...s, needsRerack: false, message: '重摆完成,请重新击球' }))
   }, [gameState.needsRerack])
 
+  // spotFromPocket 复位（一袋球犯规拿球，效果同 needsRerack effect）：
+  // 规则层在犯规结算时只标记（犯规者自己袋内有球 → spotFromPocket=true），App 负责物理复位——
+  // 从犯规者 pocketedBy 弹一颗球 placeBall 到 footSpot（被占则最近空位），
+  // 并把该球 id 从 pocketed 与 pocketedBy 移除（球回台面，不再计入已进袋）。
+  // 犯规结算后 currentPlayer 已是对方 → 犯规者 = 1 - currentPlayer
+  useEffect(() => {
+    if (gameState.rule !== 'onepocket' || !gameState.spotFromPocket) return
+    // 真守卫（评审修正 #24）：旧周期复位不作用于重开后的新对局（同 needsRerack effect）
+    const snapshot = gameState
+    if (gameStateRef.current !== snapshot) return
+    const sim = simRef.current!
+    const foulPlayer = (1 - gameState.currentPlayer) as 0 | 1
+    const list = gameState.pocketedBy[foulPlayer]
+    const id = list[list.length - 1]
+    if (id === undefined) {
+      // 防御分支：标记为 true 但犯规者袋内无球（规则层不应产生此状态）→ 仅清标记防死循环
+      setGameState((s) => (s.rule === 'onepocket' ? { ...s, spotFromPocket: false } : s))
+      return
+    }
+    placeAtFootSpot(sim, id)
+    setGameState((s) => (s.rule === 'onepocket' ? {
+      ...s,
+      spotFromPocket: false,
+      pocketed: s.pocketed.filter((pid) => pid !== id),
+      pocketedBy: [
+        s.pocketedBy[0].filter((pid) => pid !== id),
+        s.pocketedBy[1].filter((pid) => pid !== id)
+      ] as [number[], number[]]
+    } : s))
+    // 依赖数组内无法用规则判别窄化（body 内已守卫），故在三元中取 onepocket 专属字段
+  }, [gameState.rule === 'onepocket' ? gameState.spotFromPocket : undefined])
+
+  // spotPending 复位（一袋球开球进球/犯规杆进球摆回；Task 18 扩展斯诺克点位+分值降序）：
+  // 规则层在开球/犯规结算时把本杆进袋球写入 spotPending（不计分、球不消失），
+  // App 逐球 placeBall 到 footSpot（被占则最近空位），复位后清空列表。
+  // 单向权威（评审修正 #20）：guest 不执行复位，等 host 全量 balls 广播覆盖
+  useEffect(() => {
+    if (onlineRef.current?.role === 'guest') return
+    if (gameState.rule !== 'onepocket' || gameState.spotPending.length === 0) return
+    // 真守卫（评审修正 #24）：同 needsRerack effect
+    const snapshot = gameState
+    if (gameStateRef.current !== snapshot) return
+    const sim = simRef.current!
+    for (const id of gameState.spotPending) placeAtFootSpot(sim, id)
+    setGameState((s) => (s.rule === 'onepocket' ? { ...s, spotPending: [] } : s))
+    // 依赖数组内无法用规则判别窄化（body 内已守卫），故在三元中取 onepocket 专属字段
+  }, [gameState.rule === 'onepocket' ? gameState.spotPending : undefined])
+
   // AI 回合：击球与自由球摆放
   // 花色未定（groups[1] === null）时 AI 按 'solid' 搜索线路——打进全色球即定花色，逻辑自洽
   useEffect(() => {
     if (screen !== 'game' || settings.mode !== 'ai') return
     if (gameState.phase === 'game-over') return
+    // 一袋球选袋：AI 自动选玩家 0 未选的 foot 端袋口（玩家 0 已选 → 剩唯一），
+    // 并拦截选袋阶段 AI 走常规击球分支（否则 AI 在 pick-pocket 出杆破坏对局）；
+    // 任务 19 可在此细化 AI 选袋策略
+    if (gameState.phase === 'pick-pocket') {
+      if (gameState.rule === 'onepocket' && gameState.currentPlayer === 1 &&
+          gameState.pockets[0] !== null && gameState.pockets[1] === null) {
+        const remaining = FOOT_POCKET_INDICES.find((i) => i !== gameState.pockets[0])
+        if (remaining !== undefined) onPickPocket(remaining)
+      }
+      return
+    }
     const isAITurn = gameState.currentPlayer === 1
     if (!isAITurn) return
     const sim = simRef.current!
@@ -305,7 +391,7 @@ export default function App() {
       }
     }, AI_THINK_MS[settings.difficulty])
     return () => clearTimeout(timer)
-  }, [screen, settings.mode, settings.difficulty, gameState])
+  }, [screen, settings.mode, settings.difficulty, gameState, onPickPocket])
 
   // AI 模式下仅玩家 0（人类）在自己回合可输入：否则 AI 900ms 思考窗口内玩家可抢先击球，
   // 与 AI 定时器形成双击，shoot() 清空 events 导致进袋记录丢失（软锁）；PvP 两人同屏不限
@@ -387,6 +473,7 @@ export default function App() {
         onShotResolved={onShotResolved}
         onCuePlaced={onCuePlaced}
         onCallShot={onCallShot}
+        onPickPocket={onPickPocket}
         onFire={onFire}
         sound={soundRef.current}
       />
