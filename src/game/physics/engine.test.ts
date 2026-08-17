@@ -187,6 +187,14 @@ describe('shoot 与摆放', () => {
     expect(sim.balls[0].pos).toEqual({ x: 200, y: 300 })
     expect(sim.balls[0].inPlay).toBe(true)
   })
+
+  it('snooker-d：D 区内放置成功,区外拒绝', () => {
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    sim.balls[0].inPlay = false
+    const D_R = 3.2 * sim.balls[0].radius
+    expect(placeCueBall(sim, { x: table.headSpot.x + 20, y: table.headSpot.y + 40 }, 'snooker-d')).toBe(false) // 开球端外
+    expect(placeCueBall(sim, { x: table.headSpot.x - D_R * 0.8, y: table.headSpot.y }, 'snooker-d')).toBe(true)  // 区内
+  })
 })
 
 describe('shoot 击球点与自旋', () => {

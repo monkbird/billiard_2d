@@ -2,7 +2,7 @@ import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
   SLIDE_DECEL, SPIN_DECAY,
-  RAIL_SPIN_K, RAIL_SLIDE
+  RAIL_SPIN_K, RAIL_SLIDE, SN_D_RADIUS
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import { tipToSpin } from '../input/tip'
@@ -303,13 +303,19 @@ function rollRot(m: number[] | undefined, ax: number, ay: number, ang: number): 
   return out
 }
 
-export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'behind-head-string'): boolean {
+export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'behind-head-string' | 'snooker-d'): boolean {
   const { table, balls } = sim
   const R = table.ballRadius
   if (pos.x < table.bounds.x + R || pos.x > table.bounds.x + table.bounds.w - R) return false
   if (pos.y < table.bounds.y + R || pos.y > table.bounds.y + table.bounds.h - R) return false
   // 开球端在左侧：开球线后的合法摆放区为 x <= headString
   if (constraint === 'behind-head-string' && pos.x > table.headString) return false
+  // D 区：headSpot 为圆心、半径 SN_D_RADIUS 的半圆（x <= headString 一侧）。
+  // 与 behind-head-string 的差别仅在圆心距离约束；沿库边 D 直边用 x = headString 代替真实 D 弦（2D 简化）
+  if (constraint === 'snooker-d') {
+    if (pos.x > table.headString + 0.01) return false
+    if (vDist(pos, table.headSpot) > SN_D_RADIUS + 0.01) return false
+  }
   // 袋口捕获区（与 substep 捕获半径一致）：摆进袋口捕获圆内的球下一帧即被捕获
   for (const p of table.pockets) {
     if (vDist(pos, p.pos) < p.radius + R) return false

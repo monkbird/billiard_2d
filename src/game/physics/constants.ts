@@ -1,4 +1,6 @@
 export const BALL_RADIUS = 13
+// 斯诺克 D 区半径：headSpot 为圆心、开球线一侧（x <= headString）的半圆
+export const SN_D_RADIUS = 3.2 * BALL_RADIUS
 export const MAX_SHOT_SPEED = 2400
 export const MIN_STOP_SPEED = 12
 export const FRICTION_K = 1.4
