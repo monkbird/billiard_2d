@@ -73,7 +73,7 @@ describe('红彩交替', () => {
     expect(n.pocketed).toContain(YELLOW)
     expect(n.spotPending).not.toContain(YELLOW) // 彩球阶段不复位
   })
-  it('红球清完后 colorOn 依次为黄→黑', () => {
+  it('红球清完后按分值顺序推进(入口进黄→绿)', () => {
     const g = { ...play, redsLeft: 0 } as SnookerState
     // colorOn=null 入口进黄球 → 推进到绿(R12 延伸:彩球阶段任何进球 idx+1,
     // 否则黄球已进袋却仍指黄球 → 每杆自动犯规死锁,序列无法推进到绿)
@@ -209,6 +209,33 @@ describe('free ball', () => {
     expect(n.scores[0]).toBe(1)
     expect(n.redsLeft).toBe(2)
     expect(n.phase).toBe('play') // 非犯规
+  })
+  it('彩球阶段 free ball:指定彩球当 colorOn 打,进袋记 colorOn 分值并复位,目标不变续杆', () => {
+    // 红球已清(colorOn=黄、顺序未起步),自由球指定黄球——当黄球(目标)打:
+    // 记 2 分(非红球语义的 1 分)、复位不进 pocketed、目标仍黄、球序不推进、当前玩家续杆
+    const g = { ...play, redsLeft: 0, colorOn: YELLOW, currentColorIdx: 0, freeBall: YELLOW, pocketed: REDS } as SnookerState
+    expect(legalTargets(g)).toEqual([YELLOW]) // 彩球阶段合法目标 = 指定自由球
+    const n = applyShot(g, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] })
+    expect(n.scores[0]).toBe(2) // colorOn(黄)分值,不是 1 分
+    expect(n.spotPending).toContain(YELLOW) // 自由球复位
+    expect(n.pocketed).not.toContain(YELLOW) // 复位球不永久离台
+    expect(n.colorOn).toBe(YELLOW) // 目标保持 colorOn
+    expect(n.currentColorIdx).toBe(0) // 自由球杆不消耗彩球顺序
+    expect(n.currentPlayer).toBe(0) // 续杆
+    expect(n.phase).toBe('play')
+    expect(n.freeBall).toBeNull() // 一杆机会,结算后清空
+  })
+  it('彩球阶段 free ball 指定异球(黑当自由球):记 colorOn 分值、复位、不触发终局', () => {
+    // colorOn=黄但自由球指定黑:首碰/进袋黑球合法,记黄的 2 分(黑值 7 不计),
+    // 黑球复位不进 pocketed、不触发 game-over,目标仍黄,当前玩家续杆
+    const g = { ...play, redsLeft: 0, colorOn: YELLOW, currentColorIdx: 0, freeBall: BLACK, pocketed: REDS } as SnookerState
+    const n = applyShot(g, { firstContactId: BLACK, railContact: true, railAfterContact: true, pocketedIds: [BLACK] })
+    expect(n.scores[0]).toBe(2) // 记 colorOn(黄)分值,黑球只当自由球
+    expect(n.spotPending).toContain(BLACK)
+    expect(n.pocketed).not.toContain(BLACK)
+    expect(n.colorOn).toBe(YELLOW)
+    expect(n.phase).toBe('play') // 非正式黑球杆,不触发终局判定
+    expect(n.currentPlayer).toBe(0)
   })
 })
 

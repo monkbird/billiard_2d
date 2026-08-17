@@ -8,8 +8,9 @@
 // phase 保持 'play' 对方从原位击球;
 // free ball(计划 Task 18 接线):犯规结算自动指定最高分彩球(BLACK)当自由球——2D 简化,
 // 不判定"是否被斯诺克"(引擎无法评估遮挡),红球未清(redsLeft>0)即授予;玩家可经 HUD 改选;
-// 彩球阶段(redsLeft=0)犯规不授予——规则层只实现红球语义的自由球(彩球当红球打),
-// 彩球阶段指定会打乱彩球顺序推进(进黑直接触发终局判定),故保持无自由球;
+// 彩球阶段(redsLeft=0)犯规不授予(简化:引擎无法评估遮挡,保持无自由球,手动指定不受限);
+// 自由球结算按当时台面阶段:红球阶段——指定彩球当红球打(+1 分后复位,彩球目标回 BLACK);
+// 彩球阶段——指定彩球当 colorOn 打(记 colorOn 分值后复位,目标保持 colorOn 不消耗球序);
 // free ball:legalTargets = [指定彩球, ...在台红球](指定彩球与真红球并列合法首碰,借球线路保留);
 // 指定彩球当红球打,进袋记 1 分后 spotPending 复位;
 // 平局黑球:彩球阶段黑球进袋后双方同分 → replayBlack + needsRerack + phase 'free-ball'
@@ -50,7 +51,8 @@ const SN_COLORS: Record<number, string> = {
 }
 
 // 斯诺克变体状态:redsLeft 红球剩余、colorOn 当前目标彩球(红球阶段 null/进红后为简化目标 BLACK)、
-// freeBall 指定彩球(当红球打,进袋记 1 分后复位;犯规结算自动指定 BLACK,玩家可改选)、
+// freeBall 指定彩球(红球阶段当红球打 +1 复位;彩球阶段当 colorOn 打记 colorOn 分值复位;
+// 犯规结算自动指定 BLACK,玩家可改选)、
 // spotPending 待复位彩球、currentColorIdx 红球清完后彩球顺序推进(0-5 黄→黑)、
 // replayBlack 平局黑球加赛标记
 export interface SnookerState extends BaseGameState {
@@ -120,11 +122,13 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
   // 红球阶段判定:红球未清;或最后一颗红已清(redsLeft=0 且 15 颗红全部在 pocketed,
   // 真实对局恒满足该不变式)——彩球杆待打且顺序未起步(idx=0)时,该彩球杆按红球阶段结算
   // (进彩记分后复位),之后才进入彩球顺序;人工构造的测试态(pocketed 空)按彩球顺序阶段处理;
-  // freeBall 非空时按红球阶段结算(自由球当红球打,+1 分后复位,计划 free ball 规则无 redsLeft 前提)
+  // freeBall 非空且 colorOn 未定(红球未清,或红刚被犯规清完的死锁过渡态 colorOn=null)时
+  // 按红球阶段结算(自由球当红球打,+1 分后复位);彩球阶段(colorOn 已定)的自由球
+  // 不落红球语义,按彩球阶段结算(当 colorOn 打,记 colorOn 分值并复位,不消耗球序)
   const redsOffTable = state.pocketed.filter((id) => id >= 1 && id <= 15).length
   const inRedPhase =
     state.redsLeft > 0 ||
-    state.freeBall !== null ||
+    (state.freeBall !== null && state.colorOn === null) ||
     (state.redsLeft === 0 && state.colorOn === BLACK && state.currentColorIdx === 0 && redsOffTable === 15)
 
   // 1. 犯规判定:
@@ -139,13 +143,14 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
       ? (state.freeBall !== null && first === state.freeBall) ||
         (first >= 1 && first <= 15) ||
         (state.colorOn !== null && first === state.colorOn)
-      : first === target
+      : (state.freeBall !== null && first === state.freeBall) || first === target
     if (!firstLegal) {
       foul = true
     } else if (pocketedOthers.length > 0) {
       const potLegal = inRedPhase
         ? redsPhasePotLegal(pocketedOthers, state.colorOn, state.freeBall)
-        : pocketedOthers.length === 1 && pocketedOthers[0] === target
+        : pocketedOthers.length === 1 &&
+          (pocketedOthers[0] === target || (state.freeBall !== null && pocketedOthers[0] === state.freeBall))
       if (!potLegal) foul = true
     }
   }
@@ -220,28 +225,37 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
     } else {
       // 彩球阶段:恰为目标彩球单颗进袋(多颗/非目标已在犯规判定拦截)
       const potted = pocketedOthers[0]
-      scores[me] += VALUE[potted]
-      pocketed = [...pocketed, potted] // 彩球阶段彩球永久离台,记入 pocketed
-      // 颜色顺序推进:彩球阶段任何进球都 idx+1(R12 延伸,防死锁——最后一颗红被犯规打进、
-      // 换人后 colorOn=null 的入口进黄球若仍指向黄球,黄球已在袋 → 每杆自动犯规,序列无法推进)
-      colorIdx = colorIdx + 1
-      colorOnNext = colorIdx < COLOR_SEQ.length ? COLOR_SEQ[colorIdx] : null
-      currentPlayer = me
-      if (potted === BLACK) {
-        // 终局:黑球进袋后比分判定;同分 → 重摆黑球加赛(平局黑球局从黑球重新开始)
-        if (scores[me] === scores[opp]) {
-          replayBlack = true
-          colorIdx = 5 // 黑球局:顺序复位到黑球
-          colorOnNext = BLACK
-          phase = 'free-ball' // 白球拿回 D 区摆放开球,保留开球博弈
-          message = '平局!重摆黑球加赛,白球回 D 区开球'
-        } else {
-          phase = 'game-over'
-          winner = scores[0] >= scores[1] ? 0 : 1
-          message = `玩家${winner + 1}得分领先,获胜!`
-        }
-      } else {
+      if (state.freeBall !== null && potted === state.freeBall) {
+        // 彩球阶段自由球:指定彩球当 colorOn 打——进袋记 colorOn 分值(非红球 1 分)并复位,
+        // 目标保持 colorOn 不推进球序(自由球杆不消耗彩球顺序),进黑同样不触发终局
+        scores[me] += VALUE[state.colorOn ?? potted]
+        spotPending = [...spotPending, potted]
+        currentPlayer = me
         message = '进球,继续击球'
+      } else {
+        scores[me] += VALUE[potted]
+        pocketed = [...pocketed, potted] // 彩球阶段彩球永久离台,记入 pocketed
+        // 颜色顺序推进:彩球阶段任何进球都 idx+1(R12 延伸,防死锁——最后一颗红被犯规打进、
+        // 换人后 colorOn=null 的入口进黄球若仍指向黄球,黄球已在袋 → 每杆自动犯规,序列无法推进)
+        colorIdx = colorIdx + 1
+        colorOnNext = colorIdx < COLOR_SEQ.length ? COLOR_SEQ[colorIdx] : null
+        currentPlayer = me
+        if (potted === BLACK) {
+          // 终局:黑球进袋后比分判定;同分 → 重摆黑球加赛(平局黑球局从黑球重新开始)
+          if (scores[me] === scores[opp]) {
+            replayBlack = true
+            colorIdx = 5 // 黑球局:顺序复位到黑球
+            colorOnNext = BLACK
+            phase = 'free-ball' // 白球拿回 D 区摆放开球,保留开球博弈
+            message = '平局!重摆黑球加赛,白球回 D 区开球'
+          } else {
+            phase = 'game-over'
+            winner = scores[0] >= scores[1] ? 0 : 1
+            message = `玩家${winner + 1}得分领先,获胜!`
+          }
+        } else {
+          message = '进球,继续击球'
+        }
       }
     }
   } else {

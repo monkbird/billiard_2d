@@ -67,6 +67,19 @@ describe('onepocket', () => {
     expect(n.winner).toBe(0)
   })
 
+  it('混合进袋双方同时达 8(7:7 → 8:8)→ 胜者为当前玩家', () => {
+    // 当前玩家一杆内打进自己袋 1 颗(+1)、对方袋 1 颗(对方 +1):双方同时达线,
+    // 实现按 scores[me] 优先判定 → winner = 当前玩家
+    const g: OnePocketState = { ...createGame('ai'), phase: 'play', pockets: [1, 3], scores: [7, 7], pocketed: [] }
+    const n = applyShot(g, {
+      firstContactId: 2, railContact: true, railAfterContact: true,
+      pocketedIds: [2, 4], pocketedPockets: { 2: 1, 4: 3 }
+    })
+    expect(n.scores).toEqual([8, 8])
+    expect(n.phase).toBe('game-over')
+    expect(n.winner).toBe(0)
+  })
+
   it('犯规杆打进自己袋(白球洗袋):不计分,进袋球全部复位(评审修正 #8)', () => {
     const g: OnePocketState = { ...createGame('ai'), phase: 'play', pockets: [1, 3], pocketed: [], scores: [2, 0] }
     const n = applyShot(g, { firstContactId: 2, railContact: true, railAfterContact: true, pocketedIds: [2, 0], pocketedPockets: { 2: 1 } })
@@ -101,6 +114,12 @@ describe('onepocket', () => {
     const n = applyShot(g, { firstContactId: 2, railContact: false, railAfterContact: false, pocketedIds: [] })
     expect(n.scores[0]).toBe(1)
     expect(n.spotFromPocket).toBe(false)
+  })
+
+  it('0:0 开局犯规 → 负分 -1:0(犯规扣分可为负)', () => {
+    const g: OnePocketState = { ...createGame('ai'), phase: 'play', pockets: [1, 3], pocketed: [] }
+    const n = applyShot(g, { firstContactId: null, railContact: false, railAfterContact: false, pocketedIds: [] })
+    expect(n.scores).toEqual([-1, 0])
   })
 
   it('开球:只炸散不计分,但进球标记复位(spotPending,球不消失)', () => {
