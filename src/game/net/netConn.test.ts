@@ -28,8 +28,9 @@ class FakeSocket implements SocketLike {
 function make(over: Partial<ConstructorParameters<typeof NetConn>[0]> = {}) {
   const socket = new FakeSocket()
   const events: string[] = []
+  // rule 显式传入（缺省会触发构造告警；既有用例不测默认值路径）
   const conn = new NetConn({
-    url: 'ws://x', role: 'guest', room: 'ABCD', token: 't',
+    url: 'ws://x', role: 'guest', room: 'ABCD', token: 't', rule: 'eightball',
     createSocket: () => socket,
     retryBaseMs: 5, maxRetries: 3,
     ...over
@@ -54,6 +55,36 @@ describe('NetConn', () => {
     expect(conn.roomCode).toBe('EFGH')
     const hello = socket.sent[1]
     expect(JSON.parse(hello)).toEqual({ type: 'relay', room: 'EFGH', payload: { type: 'hello', role: 'host' } })
+  })
+
+  // —— Task 21: 房间 rule 由服务器回传(创建方决定),guest 以回传值为准 ——
+  it('room-joined 回传 rule 时触发 onRule(非默认八球)', () => {
+    const { socket, conn } = make()
+    const rules: string[] = []
+    conn.on({ onRule: (r) => rules.push(r) })
+    socket.open()
+    socket.recv(JSON.stringify({ type: 'room-joined', room: 'ABCD', token: 't', rule: 'snooker' }))
+    expect(rules).toEqual(['snooker'])
+  })
+
+  // room-created 到达时状态已是 connected(setStatus 不变不触发 App 重渲染),
+  // 房间码若不单独通知,host 界面永远显示空房间码(两浏览器验证实测复现)——必须显式事件
+  it('room-created 触发 onRoomCreated(房间码就绪通知)', () => {
+    const { socket, conn } = make({ role: 'host' })
+    const rooms: string[] = []
+    conn.on({ onRoomCreated: (r) => rooms.push(r) })
+    socket.open()
+    socket.recv(JSON.stringify({ type: 'room-created', room: 'EFGH' }))
+    expect(rooms).toEqual(['EFGH'])
+  })
+
+  it('create-room / join-room 携带构造时传入的 rule(联机静默八球防线)', () => {
+    const { socket } = make({ role: 'host', rule: 'snooker' })
+    socket.open()
+    expect(JSON.parse(socket.sent[0])).toEqual({ type: 'create-room', rule: 'snooker' })
+    const guest = make({ role: 'guest', rule: 'onepocket' })
+    guest.socket.open()
+    expect(JSON.parse(guest.socket.sent[0]).rule).toBe('onepocket')
   })
 
   it('收到 peer state 触发 onState；其他 peer 消息走 onPeer', () => {

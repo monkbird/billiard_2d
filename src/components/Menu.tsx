@@ -9,7 +9,8 @@ export type { Settings } from '../game/settings'
 
 const DIFF_LABEL: Record<Difficulty, string> = { easy: '简单', medium: '中等', hard: '困难' }
 
-const RULES_LABEL: Record<Rule, string> = {
+// 玩法名映射：Menu 与 OnlineMenu 共用（OnlineMenu 创建房间时需选玩法）
+export const RULES_LABEL: Record<Rule, string> = {
   eightball: '黑八',
   nineball: '九球',
   tenball: '十球',

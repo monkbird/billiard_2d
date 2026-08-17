@@ -130,7 +130,21 @@ export default function App() {
       // 守卫：本地 sim 尚有飞行中的球时拒绝注入——shoot 会清空 events，
       // 失步 guest 的击球会吞掉飞行中这杆的进袋记录、导致 host 结算缺袋
       if (simRef.current!.shotActive) return
+      // 十球/14.1 叫袋：guest 击球消息携带 call，host 在 shoot 前写入 currentShotCallRef——
+      // 物理 settle 回调 onShotResolved 从 ref 读取声明，与 React 异步批量调度解耦
+      // （setState 同步会读到旧 called，误判 Loss of turn）
+      if (m.call) currentShotCallRef.current = m.call
       shoot(simRef.current!, m.dir, m.power, m.tip)
+    } else if (m.type === 'pick-pocket') {
+      // 一袋球选袋：guest 已本地乐观应用（onPickPocket 同步发送），host 权威侧同样应用，
+      // 保证双方 gameState 一致（防失步/注入——仅 host 处理）
+      if (onlineRef.current?.role !== 'host') return
+      setGameState((prev) => prev.rule === 'onepocket' ? pickPocket(prev as never, m.pocketIndex) as GameState : prev)
+    } else if (m.type === 'free-ball') {
+      // 斯诺克自由球改选（Task 18 遗留）：guest 改选指定彩球后同步 host——
+      // host 权威结算（applyShot）必须用对 designation，否则按默认最高分彩球判定
+      if (onlineRef.current?.role !== 'host') return
+      setGameState((prev) => (prev.rule === 'snooker' ? { ...prev, freeBall: m.ballId } : prev))
     } else if (m.type === 'place-cue') {
       placeCueBall(simRef.current!, m.pos, 'free')
       setGameState((prev) => ruleModule(prev.rule).confirmCuePlaced?.(prev) ?? prev)
@@ -145,11 +159,18 @@ export default function App() {
         type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
     } else if (m.type === 'restart') {
-      resetGame()
-      // host 收到 restart 后广播初始 state 给对方
-      // resetGame 的 setState 经 React 异步生效，gameStateRef 此刻仍是旧状态；
+      // 以当前对局 rule 重建（不能用组件闭包 settings.rule 或 resetGame：net.on 回调在
+      // startOnline 时注册一次，guest 的 rule 经服务器回传更新后闭包仍捕获旧值——
+      // 两浏览器实测：host 重开，guest 按菜单默认八球重建，对局错规则。
+      // gameStateRef 是 ref，恒为最新对局 rule）
+      const rr = isRegisteredRule(gameStateRef.current.rule) ? gameStateRef.current.rule : 'eightball'
+      simRef.current = createSimulation(RULES[rr].rackBalls(table), table)
+      statsRef.current = emptyMatchStats()
+      recordedRef.current = false
+      setGameState(RULES[rr].createGame('online'))
+      // setState 经 React 异步生效，gameStateRef 此刻仍是旧状态；
       // 显式构造同源初始 state，保证广播内容与本地重开一致
-      gameStateRef.current = RULES[rule].createGame('online')
+      gameStateRef.current = RULES[rr].createGame('online')
       onlineRef.current?.net.sendPeer({
         type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
@@ -162,12 +183,30 @@ export default function App() {
   }, [resetGame, rule])
 
   // 联机对局：host 权威 + guest 乐观
-  const startOnline = useCallback((role: 'host' | 'guest', room = '', wsUrl?: string) => {
-    const net = new NetConn({ url: wsUrl ?? WS_URL, role, room })
+  const startOnline = useCallback((role: 'host' | 'guest', room = '', wsUrl?: string, selectedRule?: Rule) => {
+    // Task 20 指令：NetConn 必须穿真实 rule，否则 create/join 按默认八球建房间（联机静默八球）
+    const r = resolveRule(selectedRule ?? rule)
+    const net = new NetConn({ url: wsUrl ?? WS_URL, role, room, rule: r })
     net.on({
+      // 房间 rule 以服务器回传为准（创建方登记值）：guest 若在菜单选了与房间不同的玩法，
+      // 立即以回传值重建对局与设置（restart/重开沿用），避免 host 广播前的错规则窗口
+      onRule: (serverRule) => {
+        if (role !== 'guest') return
+        const rr = resolveRule(serverRule)
+        setSettings((s) => ({ ...s, mode: 'online', rule: rr }))
+        setGameState(RULES[rr].createGame('online'))
+        simRef.current = createSimulation(RULES[rr].rackBalls(table), table)
+      },
       onState: (s) => {
+        // 自由球摆放锁定（评审修正 #21）：guest 在自己回合的自由球阶段拖动白球时，
+        // 跳过 balls[0] 位置覆盖——host 旧广播会把拖动中的白球拉回进袋原点抖动；
+        // 其余球照常同步。玩家 confirm 后 place-cue 由 host 权威置位，
+        // 下一轮广播（阶段离开 free-ball）即携带权威位置，锁自动解除
+        const guestPlacing = role === 'guest' && s.gameState.phase === 'free-ball' && s.gameState.currentPlayer === 1
         // host 权威状态覆盖本地
-        simRef.current!.balls = s.balls.map((b) => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } }))
+        simRef.current!.balls = s.balls.map((b, i) => guestPlacing && i === 0
+          ? simRef.current!.balls[0]
+          : { ...b, pos: { ...b.pos }, vel: { ...b.vel } })
         // 复位本地 sim 运行状态：state 到达即对局已收敛。不清 shotActive 的话，guest 乐观模拟
         // 的半程 events 会在停稳后触发虚假 onShotResolved，对已含 host 结算的 gameState 二次 applyShot
         simRef.current!.shotActive = false
@@ -176,6 +215,9 @@ export default function App() {
         setOnline((o) => o && { ...o, peerLeft: false })
       },
       onPeer: (m) => handlePeerMsg(m),
+      // 房间码就绪（room-created）：roomCode 是 NetConn 上的 getter，状态不变时
+      // React 不重渲染，HUD 会一直显示空房间码——用新对象触发一次重渲染
+      onRoomCreated: () => setOnline((o) => (o ? { ...o } : o)),
       onPeerLeft: () => setOnline((o) => o && { ...o, peerLeft: true }),
       onRoomClosed: () => {
         // 房间已销毁：停止网络连接（room-closed 后连接无意义；NetConn 内部也已 stop，
@@ -188,9 +230,11 @@ export default function App() {
     })
     net.start()
     setOnline({ net, role, status: 'connecting', peerLeft: false })
-    setSettings((s) => ({ ...s, mode: 'online' }))
-    setGameState(RULES[rule].createGame('online'))
-    simRef.current = createSimulation(RULES[rule].rackBalls(table), table)
+    // settings.rule 同步为实际房间 rule（guest 后续由 onRule 覆盖为服务器回传值）：
+    // resetGame/restart 广播按 settings.rule 重建，保证重开不丢玩法
+    setSettings((s) => ({ ...s, mode: 'online', rule: r }))
+    setGameState(RULES[r].createGame('online'))
+    simRef.current = createSimulation(RULES[r].rackBalls(table), table)
     setScreen('game')
   }, [handlePeerMsg, rule])
 
@@ -251,16 +295,18 @@ export default function App() {
 
   // 选袋回调（一袋球 pick-pocket 阶段 GameCanvas 袋口点击触发）：规则层 pickPocket 处理
   // 流转（非 foot 袋/同袋冲突/重复选择均已在规则层拒绝）。
-  // Task 20/21：联机 guest 需追加 sendPeer({ type: 'pick-pocket', pocketIndex }) 同步 host
-  // （协议层 PeerMsg 待扩展，届时在此处加 send 守卫）
+  // 联机：guest 本地乐观应用后 sendPeer 同步 host（host 权威侧 handlePeerMsg 同样应用）
   const onPickPocket = useCallback((pocketIndex: number) => {
     setGameState((prev) => (prev.rule === 'onepocket' ? pickPocket(prev as never, pocketIndex) as GameState : prev))
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'pick-pocket', pocketIndex })
   }, [])
 
   // 自由球改选（斯诺克）：规则层犯规结算已自动指定最高分彩球，玩家可经 HUD 色块换选。
-  // 仅写本端 state；联机同步归 Task 21（guest 改选后 host 端下次全量 state 广播覆盖）
+  // 仅写本端 state；联机 guest 追加 sendPeer 通知 host（host 权威结算用对 designation，
+  // 否则 host 端下次广播携带旧指定覆盖 guest 改选——Task 18 遗留，Task 21 接线）
   const onSetFreeBall = useCallback((id: number) => {
     setGameState((prev) => (prev.rule === 'snooker' ? { ...prev, freeBall: id } : prev))
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'free-ball', ballId: id })
   }, [])
 
   // guest 本机击球 → 通知 host 重放（host 权威；guest 本地乐观模拟）。
@@ -467,6 +513,12 @@ export default function App() {
     else if (onlineRef.current?.role === 'host') {
       resetGame()
       onlineRef.current.net.sendPeer({ type: 'restart' })
+      // host 发起重开同样广播权威初始 state（与 handlePeerMsg 的 restart 分支一致；
+      // guest 端重建后以广播为准，双保险防旧广播/失步残留）
+      gameStateRef.current = ruleModule(gameStateRef.current.rule).createGame('online')
+      onlineRef.current.net.sendPeer({
+        type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
+      })
     } else resetGame()
   }
 
@@ -484,8 +536,9 @@ export default function App() {
   const onlineMenu = onlineMenuOpen && (
     <OnlineMenu
       onClose={() => setOnlineMenuOpen(false)}
-      onHost={() => { setOnlineMenuOpen(false); startOnline('host') }}
-      onJoin={(room, wsUrl) => { setOnlineMenuOpen(false); startOnline('guest', room, wsUrl) }}
+      initialRule={settings.rule}
+      onHost={(sel) => { setOnlineMenuOpen(false); startOnline('host', undefined, undefined, sel) }}
+      onJoin={(room, wsUrl, sel) => { setOnlineMenuOpen(false); startOnline('guest', room, wsUrl, sel) }}
     />
   )
   if (screen === 'menu') {

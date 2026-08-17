@@ -28,4 +28,10 @@ describe('RULES 注册表', () => {
   it('snooker 已登记', () => {
     expect(RULES.snooker.createGame('ai').rule).toBe('snooker')
   })
+
+  // Task 21 回归锚点：联机建局各玩法判别正确（online 模式不得静默回退八球）
+  it('online 模式下各玩法 createGame 判别正确', () => {
+    expect(RULES.eightball.createGame('online').rule).toBe('eightball')
+    expect(RULES.snooker.createGame('online').rule).toBe('snooker')
+  })
 })

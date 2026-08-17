@@ -15,6 +15,7 @@ export type PeerMsg =
   | { type: 'pick-pocket'; pocketIndex: number }
   | { type: 'place-cue'; pos: Vec2 }
   | { type: 'state'; balls: Ball[]; gameState: GameState }
+  | { type: 'free-ball'; ballId: number }
   | { type: 'restart' }
   | { type: 'leave' }
 
@@ -37,7 +38,7 @@ export function encode(msg: ClientMsg | ServerMsg | PeerMsg): string {
   return JSON.stringify(msg)
 }
 
-const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'restart', 'leave'])
+const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'free-ball', 'restart', 'leave'])
 const CLIENT_TYPES = new Set(['create-room', 'join-room', 'relay'])
 const SERVER_TYPES = new Set(['room-created', 'room-joined', 'room-full', 'room-not-found', 'peer', 'peer-left', 'room-closed', 'pong'])
 
@@ -121,6 +122,8 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
         (m.call === undefined || m.call === null || isCall(m.call)) ? m as PeerMsg : null
     case 'pick-pocket':
       return isNum(m.pocketIndex) ? m as PeerMsg : null
+    case 'free-ball':
+      return isNum(m.ballId) ? m as PeerMsg : null
     case 'place-cue':
       return isVec(m.pos) ? m as PeerMsg : null
     case 'state':

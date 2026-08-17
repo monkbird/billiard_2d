@@ -71,6 +71,15 @@ describe('协议编解码', () => {
     expect(decodePeer('{"type":"pick-pocket","pocketIndex":"x"}')).toBeNull()
   })
 
+  // —— Task 21: 斯诺克自由球改选同步（guest 改选 → host 权威结算用对 designation）——
+  it('free-ball 消息编码解码(改选指定彩球)', () => {
+    const raw = encode({ type: 'free-ball', ballId: 4 })
+    expect(decodePeer(raw)).toEqual({ type: 'free-ball', ballId: 4 })
+    // 畸形载荷拒绝
+    expect(decodePeer('{"type":"free-ball"}')).toBeNull()
+    expect(decodePeer('{"type":"free-ball","ballId":"x"}')).toBeNull()
+  })
+
   it('create-room 消息携带 rule(编码解码往返)', () => {
     const raw = encode({ type: 'create-room', rule: 'snooker' })
     expect(decodeClient(raw)).toEqual({ type: 'create-room', rule: 'snooker' })

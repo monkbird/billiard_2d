@@ -21,6 +21,12 @@ export interface NetConnEvents {
   onPeerLeft(): void
   onRoomClosed(): void
   onStatus(s: NetStatus): void
+  // room-joined 回传的房间 rule（服务器登记值=创建方决定）：guest 以回传值为准建局，
+  // 避免"菜单选了 A、房间是 B"时静默错规则
+  onRule(rule: Rule): void
+  // 房间码就绪通知：room-created 到达时状态已是 connected（setStatus 不变不触发重渲染），
+  // 不单独通知则 host 界面房间码永远为空（两浏览器联机实测复现）
+  onRoomCreated(room: string): void
 }
 
 export class NetConn {
@@ -32,7 +38,8 @@ export class NetConn {
   private readonly url: string
   private readonly role: 'host' | 'guest'
   private readonly room: string
-  private readonly rule: Rule
+  // 非 readonly：room-joined 回传的房间 rule 会覆盖构造值（服务器登记值=创建方决定）
+  private rule: Rule
   // guest 凭 token 重连：首次 join 时服务器签发（room-joined），保存后重连回传，
   // 使 30s 保留窗口内只有原 guest 能取回槽位（无 token 的新连接被服务端拒绝）
   private token?: string
@@ -54,8 +61,10 @@ export class NetConn {
     this.url = opts.url
     this.role = opts.role
     this.room = opts.room
-    // 联机协议要求 create/join 携带 rule；调用方未指定时默认八球（App 接入前的老行为）
+    // 联机协议要求 create/join 携带 rule；调用方未指定时默认八球（App 接入前的老行为）。
+    // Task 21 指令：调用方必须穿真实 rule，否则联机静默八球——缺省路径告警兜底
     this.rule = opts.rule ?? 'eightball'
+    if (opts.rule === undefined) console.warn('[net] 未指定 rule，联机将按八球创建房间（调用方应传入真实玩法）')
     this.token = opts.token
     this.createSocket = opts.createSocket ?? ((u) => new WebSocket(u) as unknown as SocketLike)
     this.retryBaseMs = opts.retryBaseMs ?? 1000
@@ -90,7 +99,7 @@ export class NetConn {
   }
 
   private events: NetConnEvents = {
-    onState: () => {}, onPeer: () => {}, onPeerLeft: () => {}, onRoomClosed: () => {}, onStatus: () => {}
+    onState: () => {}, onPeer: () => {}, onPeerLeft: () => {}, onRoomClosed: () => {}, onStatus: () => {}, onRule: () => {}, onRoomCreated: () => {}
   }
   on(e: Partial<NetConnEvents>): void { Object.assign(this.events, e) }
 
@@ -147,12 +156,19 @@ export class NetConn {
     switch (server.type) {
       case 'room-created':
         this.roomCreated = server.room
+        // 状态已 connected 时 setStatus 不触发回调——房间码必须显式通知,
+        // 否则 host 界面重渲染前一直显示空房间码
+        this.events.onRoomCreated(server.room)
         this.setStatus('connected')
         this.sendPeer({ type: 'hello', role: this.role })
         break
       case 'room-joined':
         // 保存服务器签发的 token（room-joined 载荷校验保证为字符串），断线重连时回传
         this.token = server.token
+        // 房间 rule 以服务器回传为准（创建方登记值）；覆盖构造默认值并通知调用方，
+        // 重连时的 join-room 也随回传值走
+        this.rule = server.rule
+        this.events.onRule(server.rule)
         this.setStatus('connected')
         this.sendPeer({ type: 'hello', role: this.role })
         break
