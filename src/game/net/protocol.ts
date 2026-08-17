@@ -7,24 +7,25 @@ export function generateRoomCode(): string {
 
 import type { Vec2 } from '../physics/vec'
 import type { Ball } from '../types'
-import type { GameState } from '../rules/types'
+import type { GameState, Rule } from '../rules/types'
 
 export type PeerMsg =
   | { type: 'hello'; role: 'host' | 'guest' }
   | { type: 'shot'; dir: Vec2; power: number; tip?: { x: number; y: number }; call?: { ballId: number; pocket: number } | null }
+  | { type: 'pick-pocket'; pocketIndex: number }
   | { type: 'place-cue'; pos: Vec2 }
   | { type: 'state'; balls: Ball[]; gameState: GameState }
   | { type: 'restart' }
   | { type: 'leave' }
 
 export type ClientMsg =
-  | { type: 'create-room' }
-  | { type: 'join-room'; room: string; token?: string }
+  | { type: 'create-room'; rule: Rule }
+  | { type: 'join-room'; room: string; rule: Rule; token?: string }
   | { type: 'relay'; room: string; payload: PeerMsg }
 
 export type ServerMsg =
   | { type: 'room-created'; room: string }
-  | { type: 'room-joined'; room: string; token: string }
+  | { type: 'room-joined'; room: string; token: string; rule: Rule }
   | { type: 'room-full' }
   | { type: 'room-not-found' }
   | { type: 'peer'; payload: PeerMsg }
@@ -36,7 +37,7 @@ export function encode(msg: ClientMsg | ServerMsg | PeerMsg): string {
   return JSON.stringify(msg)
 }
 
-const PEER_TYPES = new Set(['hello', 'shot', 'place-cue', 'state', 'restart', 'leave'])
+const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'restart', 'leave'])
 const CLIENT_TYPES = new Set(['create-room', 'join-room', 'relay'])
 const SERVER_TYPES = new Set(['room-created', 'room-joined', 'room-full', 'room-not-found', 'peer', 'peer-left', 'room-closed', 'pong'])
 
@@ -61,17 +62,22 @@ function isVec(v: unknown): v is Vec2 {
 function isCall(v: unknown): v is { ballId: number; pocket: number } {
   return !!v && typeof v === 'object' && isNum((v as { ballId?: unknown }).ballId) && isNum((v as { pocket?: unknown }).pocket)
 }
+// 玩法规则登记集合：create/join 携带 rule，服务器按此登记房间规则并随 room-joined 回传
+function isRule(v: unknown): v is Rule {
+  return v === 'eightball' || v === 'nineball' || v === 'tenball' || v === 'snooker' || v === 'straight' || v === 'onepocket'
+}
 function isBall(v: unknown): v is Ball {
   if (!v || typeof v !== 'object') return false
   const b = v as Record<string, unknown>
   return isNum(b.id) && isVec(b.pos) && isVec(b.vel) && isNum(b.radius) && typeof b.inPlay === 'boolean'
 }
-// 判别联合按 rule 校验变体字段：八球查 groups/streak，九球查 onBreak；
-// 未登记规则拒绝（防伪造/演进期畸形载荷）。公共字段统一先查
+// 判别联合按 rule 校验变体字段：八球查 groups/streak，九球查 onBreak，十球/14.1 查 called，
+// 斯诺克查计分局内字段，一袋球查双袋口对局字段；未登记规则拒绝（防伪造/演进期畸形载荷）。公共字段统一先查
 function isGameState(v: unknown): v is GameState {
   if (!v || typeof v !== 'object') return false
   const g = v as Record<string, unknown>
-  if (g.rule !== 'eightball' && g.rule !== 'nineball') return false
+  if (g.rule !== 'eightball' && g.rule !== 'nineball' && g.rule !== 'tenball' &&
+      g.rule !== 'snooker' && g.rule !== 'straight' && g.rule !== 'onepocket') return false
   const baseOk = isStr(g.mode) && isStr(g.phase) &&
     (g.currentPlayer === 0 || g.currentPlayer === 1) &&
     Array.isArray(g.pocketed) && g.pocketed.every(isNum) &&
@@ -79,10 +85,31 @@ function isGameState(v: unknown): v is GameState {
     isStr(g.message) && typeof g.needsRerack === 'boolean' &&
     Array.isArray(g.scores) && g.scores.length === 2 && g.scores.every(isNum)
   if (!baseOk) return false
-  if (g.rule === 'eightball') {
-    return Array.isArray(g.groups) && g.groups.length === 2 && isNum(g.streak)
+  switch (g.rule) {
+    case 'eightball':
+      return Array.isArray(g.groups) && g.groups.length === 2 && isNum(g.streak)
+    case 'nineball':
+      return typeof g.onBreak === 'boolean'
+    case 'tenball':
+      return g.called === null || isCall(g.called)
+    case 'straight':
+      return isNum(g.target) && (g.breakBallId === null || isNum(g.breakBallId)) &&
+        (g.called === null || isCall(g.called))
+    case 'snooker':
+      return isNum(g.redsLeft) && (g.colorOn === null || isNum(g.colorOn)) &&
+        (g.freeBall === null || isNum(g.freeBall)) &&
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum) &&
+        isNum(g.currentColorIdx) && typeof g.replayBlack === 'boolean'
+    case 'onepocket':
+      return Array.isArray(g.pockets) && g.pockets.length === 2 &&
+        g.pockets.every((p) => p === null || isNum(p)) &&
+        Array.isArray(g.ballsToWin) && g.ballsToWin.length === 2 && g.ballsToWin.every(isNum) &&
+        Array.isArray(g.pocketedBy) && g.pocketedBy.length === 2 &&
+        g.pocketedBy.every((arr) => Array.isArray(arr) && arr.every(isNum)) &&
+        typeof g.spotFromPocket === 'boolean' &&
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
   }
-  return typeof g.onBreak === 'boolean'
+  return false
 }
 
 function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
@@ -92,6 +119,8 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
     case 'shot':
       return isVec(m.dir) && isNum(m.power) && (m.tip === undefined || isVec(m.tip)) &&
         (m.call === undefined || m.call === null || isCall(m.call)) ? m as PeerMsg : null
+    case 'pick-pocket':
+      return isNum(m.pocketIndex) ? m as PeerMsg : null
     case 'place-cue':
       return isVec(m.pos) ? m as PeerMsg : null
     case 'state':
@@ -106,9 +135,9 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
 function decodeClientInner(m: Record<string, unknown>): ClientMsg | null {
   switch (m.type) {
     case 'create-room':
-      return m as ClientMsg
+      return isRule(m.rule) ? m as ClientMsg : null
     case 'join-room':
-      return isStr(m.room) && (m.token === undefined || isStr(m.token)) ? m as ClientMsg : null
+      return isStr(m.room) && isRule(m.rule) && (m.token === undefined || isStr(m.token)) ? m as ClientMsg : null
     case 'relay':
       return isStr(m.room) && !!m.payload && typeof m.payload === 'object' && decodePeerInner(m.payload as Record<string, unknown>) ? m as ClientMsg : null
   }
@@ -120,7 +149,7 @@ function decodeServerInner(m: Record<string, unknown>): ServerMsg | null {
     case 'room-created':
       return isStr(m.room) ? m as ServerMsg : null
     case 'room-joined':
-      return isStr(m.room) && isStr(m.token) ? m as ServerMsg : null
+      return isStr(m.room) && isStr(m.token) && isRule(m.rule) ? m as ServerMsg : null
     case 'peer':
       return !!m.payload && typeof m.payload === 'object' && decodePeerInner(m.payload as Record<string, unknown>) ? m as ServerMsg : null
     case 'room-full':

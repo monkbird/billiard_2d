@@ -20,7 +20,7 @@ function send(ws, msg) {
 
 export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
   const wss = new WebSocketServer({ port })
-  const rooms = new Map() // roomCode -> { host, guest, guestToken, expiresAt }
+  const rooms = new Map() // roomCode -> { host, guest, guestToken, expiresAt, rule }
 
   wss.on('connection', (ws) => {
     ws.isAlive = true
@@ -31,7 +31,8 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
       switch (msg.type) {
         case 'create-room': {
           const room = makeRoomCode(rooms)
-          rooms.set(room, { host: ws, guest: null, guestToken: null, expiresAt: null })
+          // 房间规则随 create 登记，join 时回传给 guest（旧客户端不带 rule 则为 undefined，JSON 序列化时自然省略）
+          rooms.set(room, { host: ws, guest: null, guestToken: null, expiresAt: null, rule: msg.rule })
           send(ws, { type: 'room-created', room })
           break
         }
@@ -56,14 +57,14 @@ export async function startServer({ port = 0, roomKeepMs = 30000 } = {}) {
           if (msg.token && msg.token === r.guestToken) {
             r.guest = ws
             r.expiresAt = null
-            send(ws, { type: 'room-joined', room: msg.room, token: msg.token })
+            send(ws, { type: 'room-joined', room: msg.room, token: msg.token, rule: r.rule })
             send(r.host, { type: 'peer', payload: { type: 'hello', role: 'guest' } })
           } else {
             const token = randomUUID()
             r.guest = ws
             r.guestToken = token
             r.expiresAt = null
-            send(ws, { type: 'room-joined', room: msg.room, token })
+            send(ws, { type: 'room-joined', room: msg.room, token, rule: r.rule })
           }
           break
         }

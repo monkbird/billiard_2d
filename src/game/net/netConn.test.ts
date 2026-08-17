@@ -43,13 +43,13 @@ describe('NetConn', () => {
     const { socket } = make()
     socket.open()
     const join = JSON.parse(socket.sent[0])
-    expect(join).toEqual({ type: 'join-room', room: 'ABCD', token: 't' })
+    expect(join).toEqual({ type: 'join-room', room: 'ABCD', rule: 'eightball', token: 't' })
   })
 
   it('host 创建房间后等待 room-created，再发 hello', () => {
     const { socket, conn } = make({ role: 'host' })
     socket.open()
-    expect(JSON.parse(socket.sent[0])).toEqual({ type: 'create-room' })
+    expect(JSON.parse(socket.sent[0])).toEqual({ type: 'create-room', rule: 'eightball' })
     socket.recv(JSON.stringify({ type: 'room-created', room: 'EFGH' }))
     expect(conn.roomCode).toBe('EFGH')
     const hello = socket.sent[1]
@@ -84,7 +84,7 @@ describe('NetConn', () => {
     make({ createSocket: () => { const s = new FakeSocket(); sockets.push(s); return s } })
     sockets[0].open()
     // 首次 join 拿到的 token 保存在客户端，重连时必须回传（服务端只认原 token 取回槽位）
-    sockets[0].recv(JSON.stringify({ type: 'room-joined', room: 'ABCD', token: 'tok-1' }))
+    sockets[0].recv(JSON.stringify({ type: 'room-joined', room: 'ABCD', token: 'tok-1', rule: 'eightball' }))
     sockets[0].close() // 触发重连
     return new Promise<void>((resolve) => {
       setTimeout(() => {

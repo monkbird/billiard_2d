@@ -2,7 +2,7 @@
 import { decodeServer, decodePeer, encode } from './protocol'
 import type { ClientMsg, PeerMsg } from './protocol'
 import type { Ball } from '../types'
-import type { GameState } from '../rules/types'
+import type { GameState, Rule } from '../rules/types'
 
 export interface SocketLike {
   send(d: string): void
@@ -32,6 +32,7 @@ export class NetConn {
   private readonly url: string
   private readonly role: 'host' | 'guest'
   private readonly room: string
+  private readonly rule: Rule
   // guest 凭 token 重连：首次 join 时服务器签发（room-joined），保存后重连回传，
   // 使 30s 保留窗口内只有原 guest 能取回槽位（无 token 的新连接被服务端拒绝）
   private token?: string
@@ -44,6 +45,7 @@ export class NetConn {
     url: string
     role: 'host' | 'guest'
     room: string
+    rule?: Rule
     token?: string
     createSocket?: (url: string) => SocketLike
     retryBaseMs?: number
@@ -52,6 +54,8 @@ export class NetConn {
     this.url = opts.url
     this.role = opts.role
     this.room = opts.room
+    // 联机协议要求 create/join 携带 rule；调用方未指定时默认八球（App 接入前的老行为）
+    this.rule = opts.rule ?? 'eightball'
     this.token = opts.token
     this.createSocket = opts.createSocket ?? ((u) => new WebSocket(u) as unknown as SocketLike)
     this.retryBaseMs = opts.retryBaseMs ?? 1000
@@ -115,7 +119,9 @@ export class NetConn {
       this.connected = true
       this.retries = 0
       this.setStatus('connected')
-      const msg: ClientMsg = this.role === 'host' ? { type: 'create-room' } : { type: 'join-room', room: this.room, token: this.token }
+      const msg: ClientMsg = this.role === 'host'
+        ? { type: 'create-room', rule: this.rule }
+        : { type: 'join-room', room: this.room, rule: this.rule, token: this.token }
       sock.send(encode(msg))
     }
     sock.onmessage = (e) => this.handleMessage(e.data)
