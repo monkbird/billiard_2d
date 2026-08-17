@@ -375,6 +375,21 @@ describe('placeBall 单球复位', () => {
     const sim = createSimulation(rackBalls(table, 'eightball'), table)
     expect(placeBall(sim, 1, { x: -999, y: 0 })).toBe(false)
   })
+  it('placeBall:袋口捕获区内拒绝,台面正常位置放行（镜像 placeCueBall）', () => {
+    // 左上角袋捕获圆心 (-16,-16)、捕获半径 p.radius+R=43；(13,13) 在界内（x,y ≥ R=13）
+    // 且在捕获圆内（dist≈41.0 < 43）——摆在此处的球下一帧即被捕获，应拒绝
+    const sim = createSimulation([ball(0, 100, 100), ball(1, 400, 400)], table)
+    expect(placeBall(sim, 1, { x: 13, y: 13 })).toBe(false)
+    expect(placeBall(sim, 1, { x: 200, y: 200 })).toBe(true)
+    expect(sim.balls[1].inPlay).toBe(true)
+    expect(sim.balls[1].pos).toEqual({ x: 200, y: 200 })
+    expect(sim.balls[1].vel).toEqual({ x: 0, y: 0 })
+  })
+  it('placeBall:id 越界守卫：返回 false 不抛异常', () => {
+    const sim = createSimulation(rackBalls(table, 'eightball'), table)
+    expect(placeBall(sim, 999, { x: 100, y: 100 })).toBe(false)
+    expect(placeBall(sim, -1, { x: 100, y: 100 })).toBe(false)
+  })
   it('相贴球:白球与目标球恰好相贴出杆,firstContactId 正确记录(评审修正 #14 测试锁定)', () => {
     // 现有引擎为"推进+穿透检测"(engine.ts:108-138),相贴球出杆必然穿透 0.5 帧触发 impulse,
     // firstContactId 在 impulse 时记录——此用例锁定该行为,防止未来重构破坏
