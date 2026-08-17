@@ -173,6 +173,77 @@ try {
   console.log(`AI 回合后消息：${msg}`)
   console.log('PASS: 完整流程截图已生成')
 
+  // 6. 六玩法开球截图：返回菜单 → 选玩法 → 开始游戏 → 截图 screenshots/rule-<name>-break.png。
+  //    开球画面即摆球验收（9 球菱形、斯诺克彩球点位、14.1/一袋球 15 球三角 + 白球开球线后）。
+  //    玩法按钮文本见 Menu.tsx RULES_LABEL（14.1 含点号，getByRole 名称精确匹配即可）
+  const RULE_ORDER = [
+    { name: 'eightball', label: '黑八' },
+    { name: 'nineball', label: '九球' },
+    { name: 'tenball', label: '十球' },
+    { name: 'snooker', label: '斯诺克' },
+    { name: 'straight', label: '14.1' },
+    { name: 'onepocket', label: '一袋球' }
+  ]
+  // 斯诺克彩球点位（逻辑坐标，与 table.ts SN_POTS/SN_RED_APEX_X 一致）：
+  // 粉球 675、红堆顶点 701、黑球 818、蓝球 450——逐一验证球在场（无重叠/缺球）
+  const SN_SPOTS = [
+    ['粉球', 675, 225],
+    ['红堆顶点', 701, 225],
+    ['黑球', 818, 225],
+    ['蓝球', 450, 225]
+  ]
+  // 某逻辑坐标 40x40 窗口内非呢面像素数：呢面 g 通道显著偏高（g>=r 且 g>=b），
+  // 球体（彩/白/黑）均不满足 → 有球时计数约 500+，空位接近 0，阈值 200
+  const countBallPixels = async (logX, logY) => {
+    return page.evaluate(([ox, oy]) => {
+      const c = document.querySelector('canvas')
+      const ctx = c.getContext('2d')
+      const dpr = window.devicePixelRatio || 1
+      const d = ctx.getImageData((40 + ox) * dpr - 20 * dpr, (40 + oy) * dpr - 20 * dpr, 40 * dpr, 40 * dpr).data
+      let n = 0
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2]
+        if (!(g >= r && g >= b && g >= 60)) n++
+      }
+      return n
+    }, [logX, logY])
+  }
+  for (const { name, label } of RULE_ORDER) {
+    // 返回菜单：对局中为 HUD「菜单」按钮；万一已终局则走结算面板「返回菜单」
+    try {
+      await page.getByRole('button', { name: '菜单' }).click()
+    } catch {
+      await page.getByRole('button', { name: '返回菜单' }).click()
+    }
+    await page.waitForSelector('.menu h1', { timeout: 5000 })
+    await page.getByRole('button', { name: '对战 AI' }).click()
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await page.getByRole('button', { name: '开始游戏' }).click()
+    await page.waitForSelector('canvas', { timeout: 5000 })
+    await sleep(600)
+    if (name === 'onepocket') {
+      // 一袋球先选袋（foot 端两角袋：右上 1 / 右下 3，逻辑坐标见 table.ts createTable）：
+      // 玩家 0 选右上 → 玩家 1 选右下 → phase 'break' 后截图
+      const box = await page.locator('canvas').boundingBox()
+      await page.mouse.click(box.x + 40 + 900 + 16, box.y + 40 - 16)
+      await sleep(300)
+      await page.mouse.click(box.x + 40 + 900 + 16, box.y + 40 + 450 + 16)
+      await sleep(300)
+    }
+    await page.screenshot({ path: shot(`rule-${name}-break.png`) })
+    console.log(`PASS: 截图 rule-${name}-break.png`)
+    if (name === 'snooker') {
+      // 斯诺克彩球点位像素验证（球在场即认为点位正确；重叠会在相邻点位同窗口计数畸高——
+      // 但点位间距 26.2px，各自窗口主要覆盖自身球，计数正常）
+      for (const [spotLabel, x, y] of SN_SPOTS) {
+        const n = await countBallPixels(x, y)
+        const ok = n > 200
+        if (!ok) failed = true
+        console.log(`${ok ? 'PASS' : 'FAIL'}: 斯诺克${spotLabel}(x=${x}) 点位采样像素 ${n}`)
+      }
+    }
+  }
+
   await browser.close()
 } catch (err) {
   console.error('FAIL:', err.message)
