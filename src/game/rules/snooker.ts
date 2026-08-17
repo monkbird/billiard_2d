@@ -114,10 +114,12 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
   const colorsPotted = pocketedOthers.filter((id) => id >= 16 && id <= 21)
   // 红球阶段判定:红球未清;或最后一颗红已清(redsLeft=0 且 15 颗红全部在 pocketed,
   // 真实对局恒满足该不变式)——彩球杆待打且顺序未起步(idx=0)时,该彩球杆按红球阶段结算
-  // (进彩记分后复位),之后才进入彩球顺序;人工构造的测试态(pocketed 空)按彩球顺序阶段处理
+  // (进彩记分后复位),之后才进入彩球顺序;人工构造的测试态(pocketed 空)按彩球顺序阶段处理;
+  // freeBall 非空时按红球阶段结算(自由球当红球打,+1 分后复位,计划 free ball 规则无 redsLeft 前提)
   const redsOffTable = state.pocketed.filter((id) => id >= 1 && id <= 15).length
   const inRedPhase =
     state.redsLeft > 0 ||
+    state.freeBall !== null ||
     (state.redsLeft === 0 && state.colorOn === BLACK && state.currentColorIdx === 0 && redsOffTable === 15)
 
   // 1. 犯规判定:
@@ -213,9 +215,9 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
       const potted = pocketedOthers[0]
       scores[me] += VALUE[potted]
       pocketed = [...pocketed, potted] // 彩球阶段彩球永久离台,记入 pocketed
-      // 颜色顺序推进:colorOn 显式设置时进彩 → 下一颗;colorOn 为 null(顺序刚起步)时
-      // 保持当前索引,colorOn 落位 COLOR_SEQ[colorIdx](计划测试锁定的简化行为)
-      colorIdx = state.colorOn !== null ? colorIdx + 1 : colorIdx
+      // 颜色顺序推进:彩球阶段任何进球都 idx+1(R12 延伸,防死锁——最后一颗红被犯规打进、
+      // 换人后 colorOn=null 的入口进黄球若仍指向黄球,黄球已在袋 → 每杆自动犯规,序列无法推进)
+      colorIdx = colorIdx + 1
       colorOnNext = colorIdx < COLOR_SEQ.length ? COLOR_SEQ[colorIdx] : null
       currentPlayer = me
       if (potted === BLACK) {

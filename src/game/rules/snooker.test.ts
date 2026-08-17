@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyShot, ballStyle, createGame, legalTargets, spotTargetPos,
-  BLACK, GREEN, VALUE, YELLOW
+  BLACK, BROWN, GREEN, VALUE, YELLOW
 } from './snooker'
 import type { SnookerState } from './snooker'
 
@@ -75,8 +75,44 @@ describe('红彩交替', () => {
   })
   it('红球清完后 colorOn 依次为黄→黑', () => {
     const g = { ...play, redsLeft: 0 } as SnookerState
-    expect(applyShot(g, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] }).colorOn).toBe(YELLOW)
-    // 简化:颜色顺序阶段用 currentColorIdx 推进
+    // colorOn=null 入口进黄球 → 推进到绿(R12 延伸:彩球阶段任何进球 idx+1,
+    // 否则黄球已进袋却仍指黄球 → 每杆自动犯规死锁,序列无法推进到绿)
+    expect(applyShot(g, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] }).colorOn).toBe(GREEN)
+  })
+  it('死锁回归:colorOn=null 入口进黄球推进到绿,序列不卡死', () => {
+    // 真实路径:剩 1 红换人(colorOn=null)后,新选手犯规 in-off 打进最后一颗红
+    // → redsLeft=0, colorOn=null, currentColorIdx=0;下一杆目标为黄球
+    const g = { ...play, redsLeft: 0, colorOn: null, pocketed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] } as SnookerState
+    const n = applyShot(g, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] })
+    expect(n.colorOn).toBe(GREEN) // 修复前:仍指 YELLOW(已在袋)→ 此后每杆自动犯规
+    expect(n.phase).toBe('play')
+    const n2 = applyShot(n, { firstContactId: GREEN, railContact: true, railAfterContact: true, pocketedIds: [GREEN] })
+    expect(n2.colorOn).toBe(BROWN) // 序列持续推进,可打到黑球终局
+    expect(n2.phase).toBe('play')
+  })
+  it('死锁回归(真实犯规路径):in-off 打进最后一红 → 自由球当红球 → 黑球复位 → 顺序推进', () => {
+    // 剩 1 红换人后,新选手犯规:白球与最后一颗红同进(in-off)
+    const g = { ...play, redsLeft: 1, colorOn: null, pocketed: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] } as SnookerState
+    const foul = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [0, 1] })
+    expect(foul.redsLeft).toBe(0)
+    expect(foul.colorOn).toBeNull() // 死锁态入口:redsLeft=0, colorOn=null, idx=0
+    expect(foul.phase).toBe('free-ball') // in-off → 对方 D 区,自由球机会
+    expect(foul.scores[1]).toBe(4)
+    // 自由球当红球打:进袋 +1 分后复位,仍处于红球阶段语义(colorOn=BLACK 彩球杆待打)
+    const fb = { ...foul, freeBall: YELLOW } as SnookerState
+    const afterFb = applyShot(fb, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] })
+    expect(afterFb.scores[1]).toBe(5)
+    expect(afterFb.spotPending).toContain(YELLOW) // 自由球复位,不进 pocketed
+    expect(afterFb.pocketed).toHaveLength(15) // 15 颗红仍在台面跟踪中
+    expect(afterFb.colorOn).toBe(BLACK)
+    // 最后一红后的黑球:复位后进入彩球顺序黄球
+    const afterBlack = applyShot(afterFb, { firstContactId: BLACK, railContact: true, railAfterContact: true, pocketedIds: [BLACK] })
+    expect(afterBlack.scores[1]).toBe(12)
+    expect(afterBlack.spotPending).toContain(BLACK)
+    expect(afterBlack.colorOn).toBe(YELLOW)
+    expect(afterBlack.phase).toBe('play') // 游戏可继续,不死锁
+    const n2 = applyShot(afterBlack, { firstContactId: YELLOW, railContact: true, railAfterContact: true, pocketedIds: [YELLOW] })
+    expect(n2.colorOn).toBe(GREEN) // 序列持续推进
   })
   it('最后一颗红后的彩球杆:黑球复位,随后进入彩球顺序黄球(最后一红衔接回归)', () => {
     // 真实对局不变式:redsLeft = 15 - pocketed 中红球数——剩 1 红时 14 红已在 pocketed
