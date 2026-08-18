@@ -1,5 +1,5 @@
 // 持久化存储：localStorage 读写（容错解析）+ 对局记录落库（更新累计/最高分/成就解锁）
-import { normalizeRecord } from './match'
+import { normalizeRecord, ruleHasScore } from './match'
 import type { MatchRecord } from './match'
 import { ACHIEVEMENTS, evaluateAchievements } from './achievements'
 
@@ -124,20 +124,19 @@ export function applyRecord(
     if (def) newAchievements.push({ id, name: def.name, icon: def.icon, unlockedAt: now })
   }
   // 最高分：本机（人类玩家）单局分数——AI/pvp 人类为玩家 0，联机 guest 人类为玩家 1；
-  // winner 也按人类视角归一（0=获胜 1=落败），StatsPanel 的"获胜/落败"展示无需感知角色
-  const myScore = record.scores[myIdx]
-  const winnerView: Best['winner'] =
-    record.winner === null ? null : (record.winner === myIdx ? 0 : 1)
-  const best =
-    data.best === null || myScore > data.best.score
-      ? {
-          score: myScore,
-          date: record.date,
-          mode: record.mode,
-          difficulty: record.difficulty,
-          winner: winnerView
-        }
-      : data.best
+  // winner 也按人类视角归一（0=获胜 1=落败），StatsPanel 的"获胜/落败"展示无需感知角色。
+  // 仅统计有正规比分的玩法（斯诺克/14.1/一袋球）；八球/九球/十球为无分玩法，不计最高分
+  const best = ruleHasScore(record.rule) && (
+    data.best === null || record.scores[myIdx] > data.best.score
+  )
+    ? {
+        score: record.scores[myIdx],
+        date: record.date,
+        mode: record.mode,
+        difficulty: record.difficulty,
+        winner: (record.winner === null ? null : (record.winner === myIdx ? 0 : 1)) as Best['winner']
+      }
+    : data.best
   const records = [record, ...data.records].slice(0, MAX_RECORDS)
   return { data: { records, achievements, best, totals }, newAchievements }
 }

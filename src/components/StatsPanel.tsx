@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ACHIEVEMENTS, achievementGroup } from '../game/stats/achievements'
 import type { AchievementDef } from '../game/stats/achievements'
 import type { MatchRecord } from '../game/stats/match'
+import { ruleHasScore } from '../game/stats/match'
 import { loadStats } from '../game/stats/storage'
 import { ALL_RULES } from '../game/settings'
 import type { Rule } from '../game/rules/types'
@@ -18,7 +19,9 @@ const RULE_FILTERS: Rule[] = ALL_RULES
 function recordLine(r: MatchRecord): string {
   const win = r.winner === null ? '平局' : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
   const fouls = r.fouls[0] + r.fouls[1] > 0 ? ` · 犯规 ${r.fouls[0] + r.fouls[1]}` : ''
-  return `${win} · ${r.scores[0]}:${r.scores[1]}${fouls} · ${r.shots} 杆`
+  // 无分玩法（八球/九球/十球）不显示比分；有分玩法显示真实比分
+  const score = ruleHasScore(r.rule) ? ` · ${r.scores[0]}:${r.scores[1]}` : ''
+  return `${win}${score}${fouls} · ${r.shots} 杆`
 }
 
 export default function StatsPanel({ onClose }: { onClose: () => void }) {
@@ -115,7 +118,9 @@ export default function StatsPanel({ onClose }: { onClose: () => void }) {
                 </span>
               </div>
             ) : (
-              <div className="best-card empty">暂无对局记录，开始你的第一局！</div>
+              <div className="best-card empty">
+                {stats.totals.games > 0 ? '无比分玩法不统计最高积分' : '暂无对局记录，开始你的第一局！'}
+              </div>
             )}
             <div className="totals-row">
               <span>总对局 <b>{stats.totals.games}</b></span>

@@ -19,11 +19,11 @@ describe('tenball', () => {
     expect(legalTargets({ ...play, pocketed: [1, 2] } as TenBallState)).toEqual([3])
   })
 
-  it('按声明进球(球 id + 袋口匹配):继续击球,进 n 号 +n 分', () => {
+  it('按声明进球(球 id + 袋口匹配):继续击球(无分数)', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [1], pocketedPockets: { 1: 0 }, called: C(1, 0) })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
-    expect(n.scores[0]).toBe(1)
+    expect(n.scores).toEqual([0, 0])
   })
 
   it('未按声明进球(进错袋)= Loss of turn:换对方,无自由球', () => {
@@ -37,7 +37,7 @@ describe('tenball', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [3], called: C(1, 0) })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(1)
-    expect(n.scores[0]).toBe(0)
+    expect(n.scores).toEqual([0, 0])
   })
 
   it('play 阶段未声明目标球(规则层防御,UI 禁止)= Loss of turn', () => {
@@ -90,6 +90,6 @@ describe('tenball', () => {
     const n = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [3], called: undefined })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
-    expect(n.scores[0]).toBe(3)
+    expect(n.scores).toEqual([0, 0])
   })
 })

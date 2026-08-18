@@ -26,12 +26,12 @@ describe('nineball', () => {
     expect(legalTargets({ ...g, phase: 'play', pocketed: [1, 2, 3] })).toEqual([4])
   })
 
-  it('顺序合法:先碰最小号且进球,继续击球', () => {
+  it('顺序合法:先碰最小号且进球,继续击球(无分数)', () => {
     const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false }
     const n = shot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [1] })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
-    expect(n.scores[0]).toBe(1)
+    expect(n.scores).toEqual([0, 0])
   })
 
   it('未先碰最小号犯规,对方任意位置自由球', () => {
@@ -84,14 +84,11 @@ describe('nineball', () => {
     expect(legalTargets({ ...n, phase: 'play' as const })).toEqual([1])
   })
 
-  it('犯规 −50 分(下限钳制 0,不跌为负)', () => {
-    const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false, scores: [60, 0] as [number, number] }
+  it('犯规不扣分:仅对方自由球(无分玩法)', () => {
+    const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false }
     const n = shot(g, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [] })
     expect(n.phase).toBe('free-ball')
     expect(n.currentPlayer).toBe(1)
-    expect(n.scores).toEqual([10, 0]) // 60 − 50
-    // 犯规方分数低于 50 时钳制为 0
-    const n2 = shot({ ...n, currentPlayer: 1 as 0 | 1, phase: 'play' as const }, { firstContactId: 4, railContact: true, railAfterContact: true, pocketedIds: [] })
-    expect(n2.scores).toEqual([10, 0]) // 0 − 50 → 钳制 0
+    expect(n.scores).toEqual([0, 0])
   })
 })

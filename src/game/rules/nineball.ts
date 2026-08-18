@@ -52,8 +52,6 @@ export function applyShot(state: NineBallState, o: ShotOutcome): NineBallState {
 
   const nineIn = pocketedOthers.includes(9)
   const pocketed = [...state.pocketed, ...pocketedOthers]
-  const scores: [number, number] = [...state.scores]
-  const gained = pocketedOthers.reduce((sum, id) => sum + id, 0)
   const me = state.currentPlayer
 
   // 打进 9 号即胜(含借球、开球直接进);犯规打进 9 号判对方胜
@@ -61,31 +59,28 @@ export function applyShot(state: NineBallState, o: ShotOutcome): NineBallState {
     if (foul) {
       return { ...state, phase: 'game-over', winner: (1 - me) as 0 | 1, message: '犯规打进 9 号,判负!' }
     }
-    scores[me] += gained
     return {
-      ...state, pocketed, scores, phase: 'game-over', winner: me,
+      ...state, pocketed, phase: 'game-over', winner: me,
       message: '打进 9 号,获胜!', onBreak: false
     }
   }
 
   if (foul) {
-    scores[me] = Math.max(0, scores[me] - 50)
     return {
-      ...state, pocketed, scores, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
-      message: '犯规!对方获得自由球(−50 分)', onBreak: false
+      ...state, pocketed, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
+      message: '犯规!对方获得自由球', onBreak: false
     }
   }
 
   // 任意合法进球(含借球命中目标后进其他球)继续击球
   if (pocketedOthers.length > 0) {
-    scores[me] += gained
     return {
-      ...state, pocketed, scores, phase: 'play',
-      message: `进球 +${gained} 分,继续击球`, onBreak: false
+      ...state, pocketed, phase: 'play',
+      message: `进球,继续击球`, onBreak: false
     }
   }
   return {
-    ...state, pocketed, scores, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
+    ...state, pocketed, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
     message: '换对方击球', onBreak: false
   }
 }

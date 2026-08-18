@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import GameCanvas from './components/GameCanvas'
 import HUD from './components/HUD'
+import TableBalls from './components/TableBalls'
 import Menu from './components/Menu'
 import OnlineMenu from './components/OnlineMenu'
 import StatsPanel from './components/StatsPanel'
@@ -589,6 +590,7 @@ export default function App() {
         onFire={onFire}
         sound={soundRef.current}
       />
+      <TableBalls gameState={gameState} />
       {panel}
     </div>
   )

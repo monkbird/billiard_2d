@@ -41,28 +41,25 @@ const ids = (record: MatchRecord, t: Totals, unlocked: string[] = []): string[] 
   evaluateAchievements(record, t, new Set(unlocked))
 
 describe('成就定义', () => {
-  it('66 个成就，id 唯一', () => {
-    expect(ACHIEVEMENTS.length).toBe(66)
-    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(66)
+  it('53 个成就，id 唯一', () => {
+    expect(ACHIEVEMENTS.length).toBe(53)
+    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(53)
   })
 
   it('所有数值阶梯成就已归档到组', () => {
     const tiered = [
-      'grand', 'grand-2000', 'grand-3000', 'grand-4000', 'grand-5000',
-      'brace', 'ton-300', 'ton-400', 'ton-500',
       'double-pot', 'triple-pot', 'quad-pot', 'quint-pot',
       'triple', 'streak-5', 'streak-6', 'streak-7',
       'break-pot', 'break-duo', 'break-hattrick', 'break-quad', 'break-eight',
       'first-win', 'veteran', 'marshal', 'marshal-50',
       'ai-slayer', 'ai-slayer-20', 'ai-terminator',
-      'comeback', 'epic-comeback', 'abyss', 'abyss-800',
-      'iron-wall', 'crush', 'crush-800',
       'bank-eight', 'side-eight', 'corner-eight', 'double-bank',
       'lightning', 'rocket', 'blitz', 'tug-war',
       'pvp-king', 'pvp-duel', 'pvp-ace', 'pvp-grand',
       'online-novice', 'online-ace', 'online-master',
       'first-game', 'marathoner', 'iron-100',
-      'pot-century', 'pot-1000'
+      'pot-century', 'pot-1000',
+      'snooker-century', 'straight-100', 'onepocket-clean'
     ]
     for (const id of tiered) {
       expect(achievementGroup(id), id).toBeTruthy()
@@ -207,18 +204,6 @@ describe('evaluateAchievements 对局技巧类', () => {
 })
 
 describe('evaluateAchievements 高分与 AI 类', () => {
-  it('千分俱乐部：玩家 0 单局 ≥1000 分', () => {
-    expect(ids(base({ scores: [999, 0] }), totals())).not.toContain('grand')
-    expect(ids(base({ scores: [1000, 0] }), totals())).toContain('grand')
-  })
-
-  it('翻盘之王：玩家 0 曾落后 ≥200 后获胜', () => {
-    expect(ids(base({ winner: 0, minLead: [-150, 0] }), totals())).not.toContain('comeback')
-    expect(ids(base({ winner: 0, minLead: [-200, 0] }), totals())).toContain('comeback')
-    // 未获胜不解锁
-    expect(ids(base({ winner: 1, minLead: [-300, 0] }), totals())).not.toContain('comeback')
-  })
-
   it('高难度挑战：困难 AI 获胜', () => {
     expect(ids(base({ mode: 'ai', difficulty: 'hard', winner: 0 }), totals())).toContain('hard-win')
     expect(ids(base({ mode: 'ai', difficulty: 'medium', winner: 0 }), totals())).not.toContain('hard-win')
@@ -237,32 +222,6 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ breakPotted: true, winner: 1 }), totals())).not.toContain('headstart')
   })
 
-  it('铁壁防守：领先 ≥300 分获胜', () => {
-    expect(ids(base({ maxLead: [299, 0] }), totals())).not.toContain('iron-wall')
-    expect(ids(base({ maxLead: [300, 0] }), totals())).toContain('iron-wall')
-  })
-
-  it('逆转狂潮：落后 ≥300 分翻盘获胜', () => {
-    expect(ids(base({ minLead: [-299, 0] }), totals())).not.toContain('epic-comeback')
-    expect(ids(base({ minLead: [-300, 0] }), totals())).toContain('epic-comeback')
-    expect(ids(base({ minLead: [-400, 0], winner: 1 }), totals())).not.toContain('epic-comeback')
-  })
-
-  it('梅开二度：单杆得分 ≥200', () => {
-    expect(ids(base({ bestShotScore: [199, 0] }), totals())).not.toContain('brace')
-    expect(ids(base({ bestShotScore: [200, 0] }), totals())).toContain('brace')
-  })
-
-  it('单杆三百：单杆得分 ≥300', () => {
-    expect(ids(base({ bestShotScore: [299, 0] }), totals())).not.toContain('ton-300')
-    expect(ids(base({ bestShotScore: [300, 0] }), totals())).toContain('ton-300')
-  })
-
-  it('两千分俱乐部：玩家 0 单局 ≥2000 分', () => {
-    expect(ids(base({ scores: [1999, 0] }), totals())).not.toContain('grand-2000')
-    expect(ids(base({ scores: [2000, 0] }), totals())).toContain('grand-2000')
-  })
-
   it('冰清玉洁：获胜且双方全场 0 犯规', () => {
     expect(ids(base({ winner: 0, fouls: [0, 0] }), totals())).toContain('pristine')
     expect(ids(base({ winner: 0, fouls: [0, 1] }), totals())).not.toContain('pristine')
@@ -273,6 +232,25 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ cuePocketed: [0, 2] }), totals())).toContain('moon-ball')
     expect(ids(base({ cuePocketed: [1, 0] }), totals())).not.toContain('moon-ball')
     expect(ids(base({ cuePocketed: [0, 0], winner: 1 }), totals())).not.toContain('moon-ball')
+  })
+
+  it('斯诺克破百：斯诺克单局得分 ≥100', () => {
+    expect(ids(base({ rule: 'snooker', scores: [99, 0] }), totals())).not.toContain('snooker-century')
+    expect(ids(base({ rule: 'snooker', scores: [100, 0] }), totals())).toContain('snooker-century')
+    // 非斯诺克玩法不计入该成就
+    expect(ids(base({ rule: 'eightball', scores: [100, 0] }), totals())).not.toContain('snooker-century')
+  })
+
+  it('百球通关：14.1 单局得分 ≥100', () => {
+    expect(ids(base({ rule: 'straight', scores: [99, 0] }), totals())).not.toContain('straight-100')
+    expect(ids(base({ rule: 'straight', scores: [100, 0] }), totals())).toContain('straight-100')
+    expect(ids(base({ rule: 'nineball', scores: [100, 0] }), totals())).not.toContain('straight-100')
+  })
+
+  it('一袋零封：一袋球零封获胜（对手 0 分）', () => {
+    expect(ids(base({ rule: 'onepocket', winner: 0, scores: [8, 0] }), totals())).toContain('onepocket-clean')
+    expect(ids(base({ rule: 'onepocket', winner: 0, scores: [8, 2] }), totals())).not.toContain('onepocket-clean')
+    expect(ids(base({ rule: 'onepocket', winner: 1, scores: [0, 8] }), totals())).not.toContain('onepocket-clean')
   })
 
   it('零封：获胜且对方一球未进', () => {
@@ -309,27 +287,6 @@ describe('evaluateAchievements 高分与 AI 类', () => {
   it('三库奇兵：任一球碰 3 库后进袋', () => {
     expect(ids(base({ maxRailBeforePot: 2 }), totals())).not.toContain('triple-bank')
     expect(ids(base({ maxRailBeforePot: 3 }), totals())).toContain('triple-bank')
-  })
-
-  it('单杆四百：单杆得分 ≥400', () => {
-    expect(ids(base({ bestShotScore: [399, 0] }), totals())).not.toContain('ton-400')
-    expect(ids(base({ bestShotScore: [400, 0] }), totals())).toContain('ton-400')
-  })
-
-  it('三千分俱乐部：单局 ≥3000 分', () => {
-    expect(ids(base({ scores: [2999, 0] }), totals())).not.toContain('grand-3000')
-    expect(ids(base({ scores: [3000, 0] }), totals())).toContain('grand-3000')
-  })
-
-  it('绝对碾压：领先 ≥500 分获胜', () => {
-    expect(ids(base({ maxLead: [499, 0] }), totals())).not.toContain('crush')
-    expect(ids(base({ maxLead: [500, 0] }), totals())).toContain('crush')
-  })
-
-  it('深渊归来：落后 ≥500 分翻盘获胜', () => {
-    expect(ids(base({ minLead: [-499, 0] }), totals())).not.toContain('abyss')
-    expect(ids(base({ minLead: [-500, 0] }), totals())).toContain('abyss')
-    expect(ids(base({ minLead: [-600, 0], winner: 1 }), totals())).not.toContain('abyss')
   })
 
   it('常胜元帅：累计获胜 25 局', () => {
@@ -371,18 +328,6 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({}), totals({ totalPots: 1000 }))).toContain('pot-1000')
   })
 
-  it('四千分 / 五千分俱乐部：单局 ≥4000 / ≥5000 分', () => {
-    expect(ids(base({ scores: [3999, 0] }), totals())).not.toContain('grand-4000')
-    expect(ids(base({ scores: [4000, 0] }), totals())).toContain('grand-4000')
-    expect(ids(base({ scores: [4999, 0] }), totals())).not.toContain('grand-5000')
-    expect(ids(base({ scores: [5000, 0] }), totals())).toContain('grand-5000')
-  })
-
-  it('单杆五百：单杆得分 ≥500', () => {
-    expect(ids(base({ bestShotScore: [499, 0] }), totals())).not.toContain('ton-500')
-    expect(ids(base({ bestShotScore: [500, 0] }), totals())).toContain('ton-500')
-  })
-
   it('一杆五响：单杆连进 5 球', () => {
     expect(ids(base({ maxShotPots: [4, 0] }), totals())).not.toContain('quint-pot')
     expect(ids(base({ maxShotPots: [5, 0] }), totals())).toContain('quint-pot')
@@ -408,14 +353,14 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ mode: 'ai' }), totals({ aiWins: 50 }))).toContain('ai-terminator')
   })
 
-  it('涅槃重生：落后 ≥800 分翻盘获胜', () => {
-    expect(ids(base({ minLead: [-799, 0] }), totals())).not.toContain('abyss-800')
-    expect(ids(base({ minLead: [-800, 0] }), totals())).toContain('abyss-800')
+  it('常胜大帅：累计获胜 50 局', () => {
+    expect(ids(base({ winner: 0 }), totals({ wins: 49 }))).not.toContain('marshal-50')
+    expect(ids(base({ winner: 0 }), totals({ wins: 50 }))).toContain('marshal-50')
   })
 
-  it('无敌压制：领先 ≥800 分获胜', () => {
-    expect(ids(base({ maxLead: [799, 0] }), totals())).not.toContain('crush-800')
-    expect(ids(base({ maxLead: [800, 0] }), totals())).toContain('crush-800')
+  it('AI 终结者：累计击败 AI 50 次', () => {
+    expect(ids(base({ mode: 'ai' }), totals({ aiWins: 49 }))).not.toContain('ai-terminator')
+    expect(ids(base({ mode: 'ai' }), totals({ aiWins: 50 }))).toContain('ai-terminator')
   })
 
   it('电光石火：4 杆以内获胜', () => {

@@ -1,4 +1,4 @@
-/* ===== 黑八俱乐部主题 =====
+/* ===== 桌面台球主题 =====
    深绿呢面 + 黄铜金 + 胡桃木，衬线标题，吊灯聚光氛围 */
 :root {
   --bg: #0b0d0a;
@@ -43,6 +43,64 @@ body {
     0 0 130px rgba(236, 212, 155, 0.05);
 }
 
+/* ===== 台面剩余球 ===== */
+.table-balls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 96vw;
+  padding: 6px 16px;
+  background: rgba(22, 26, 20, 0.5);
+  border: 1px solid rgba(236, 228, 208, 0.1);
+  border-radius: 999px;
+}
+.table-balls-label {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  color: var(--brass-dim);
+  white-space: nowrap;
+}
+.table-balls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.table-ball {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.35), 0 2px 5px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--ball-color);
+}
+.table-ball.numbered { border: 1px solid rgba(255, 255, 255, 0.35); }
+/* 花色球：白底 + 中间横向色带（留上下白区，模拟真实花色球外观） */
+.table-ball.stripe {
+  background: linear-gradient(180deg,
+    #f8f5ec 0%,
+    #f8f5ec 32%,
+    var(--ball-color) 32%,
+    var(--ball-color) 68%,
+    #f8f5ec 68%,
+    #f8f5ec 100%);
+}
+.table-ball.stripe { color: #22242a; text-shadow: none; }
+.table-balls-empty {
+  font-size: 12px;
+  color: rgba(236, 228, 208, 0.4);
+  letter-spacing: 0.14em;
+}
+
 @keyframes rise {
   from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: translateY(0); }
@@ -84,11 +142,6 @@ body {
 
   color: transparent;
 }
-/* 中英混排：Cormorant Garamond 数字字面窄小，放大并微调基线使其与中文视觉等高 */
-.menu h1 .title-en {
-  font-size: 1.16em;
-  vertical-align: -0.06em;
-}
 .menu-sub {
   text-align: center;
   font-size: 11px;
@@ -120,6 +173,86 @@ body {
   letter-spacing: 0.3em;
   color: var(--brass-dim);
   margin-bottom: 9px;
+}
+.menu-group-row { display: flex; gap: 12px; }
+.menu-group-row .menu-group { flex: 1; }
+.menu-select {
+  width: 100%;
+  padding: 10px 12px;
+  background: linear-gradient(180deg, var(--brass-bright), var(--brass));
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #241c0c;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  text-align: center;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 5px 16px rgba(201, 165, 92, 0.32);
+  transition: filter 0.18s, transform 0.18s, box-shadow 0.18s;
+}
+.menu-select:hover {
+  filter: brightness(1.07);
+}
+.menu-select:focus {
+  outline: none;
+}
+.menu-select:focus-visible {
+  outline: none;
+}
+.menu-select option {
+  background: #1a1e16;
+  color: var(--cream);
+}
+.menu-select option:disabled {
+  color: rgba(236, 228, 208, 0.35);
+}
+.menu-select-wrap { position: relative; }
+.menu-select.open { border-color: var(--brass); }
+.menu-select-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: rgba(24, 28, 20, 0.97);
+  border: 1px solid rgba(201, 165, 92, 0.35);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+.menu-select-list button {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: var(--cream);
+  cursor: pointer;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-align: center;
+  transition: background 0.15s, color 0.15s;
+}
+.menu-select-list button:hover {
+  background: rgba(201, 165, 92, 0.14);
+}
+.menu-select-list button.active {
+  background: linear-gradient(180deg, var(--brass-bright), var(--brass));
+  color: #241c0c;
+  font-weight: 600;
+}
+.menu-select-list button:disabled {
+  color: rgba(236, 228, 208, 0.35);
+  cursor: not-allowed;
+}
+.menu-select-list button:disabled:hover {
+  background: transparent;
 }
 .menu-row { display: flex; gap: 8px; }
 .menu-row button {
@@ -182,7 +315,16 @@ body {
 .menu-hint {
   font-size: 11px;
   line-height: 1.9;
+  min-height: 42px;
   color: rgba(236, 228, 208, 0.42);
+}
+.menu-hint span {
+  display: block;
+  animation: hintIn 0.28s ease;
+}
+@keyframes hintIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* ===== HUD ===== */
@@ -201,15 +343,20 @@ body {
   gap: 14px;
 }
 .hud-btn {
-  padding: 7px 18px;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(22, 26, 20, 0.66);
   border: 1px solid rgba(236, 228, 208, 0.16);
-  border-radius: 999px;
+  border-radius: 50%;
   color: rgba(236, 228, 208, 0.78);
   cursor: pointer;
   font-size: 12px;
-  letter-spacing: 0.18em;
-  text-indent: 0.18em;
+  letter-spacing: 0;
+  text-indent: 0;
+  flex-shrink: 0;
   transition: border-color 0.18s, color 0.18s;
 }
 .hud-btn:hover { border-color: var(--brass); color: var(--cream); }
@@ -246,6 +393,14 @@ body {
   text-align: right;
   border-left: 1px solid rgba(236, 228, 208, 0.12);
   padding-left: 10px;
+}
+/* 剩余球数（中文+数字混排）：展示字体数字基线偏低，改回正文字体并微调基线对齐 */
+.player-score.count {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  min-width: 4.5ch;
+  padding-top: 1px;
 }
 .player-balls { display: flex; gap: 4px; }
 .ball-dot {
@@ -491,6 +646,46 @@ body {
 }
 .stats-body::-webkit-scrollbar { width: 6px; }
 .stats-body::-webkit-scrollbar-thumb { background: rgba(201, 165, 92, 0.3); border-radius: 3px; }
+
+/* ===== 玩法介绍 ===== */
+.rules-panel { width: min(520px, 94vw); }
+.rules-body {
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rules-body::-webkit-scrollbar { width: 6px; }
+.rules-body::-webkit-scrollbar-thumb { background: rgba(201, 165, 92, 0.3); border-radius: 3px; }
+.rules-intro {
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--cream);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rules-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rules-list li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 12px;
+  line-height: 1.85;
+  color: rgba(236, 228, 208, 0.85);
+}
+.rules-list li::before {
+  content: '◆';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  font-size: 9px;
+  color: var(--brass);
+}
 .ach-cat h3, .rec-head {
   font-size: 12px;
   color: var(--brass-dim);

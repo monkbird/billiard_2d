@@ -55,28 +55,24 @@ export function applyShot(state: TenBallState, o: ShotOutcome): TenBallState {
   if (!foul && pocketedOthers.length === 0 && !o.railAfterContact) foul = true
 
   const pocketed = [...state.pocketed, ...pocketedOthers]
-  const scores: [number, number] = [...state.scores]
-  const gained = pocketedOthers.reduce((sum, id) => sum + id, 0)
 
   // 开球阶段:Open Break 无需叫袋,跳过 called 校验(未声明不误判 Loss of turn)
   if (state.phase === 'break') {
     // 开球进 10 号:重摆重开,不判胜
     if (pocketedOthers.includes(10)) {
-      return { ...state, pocketed, scores, phase: 'break', needsRerack: true, message: '开球进 10 号,重摆重开' }
+      return { ...state, pocketed, phase: 'break', needsRerack: true, message: '开球进 10 号,重摆重开' }
     }
     if (foul) {
-      scores[me] = Math.max(0, scores[me] - 50)
       return {
-        ...state, pocketed, scores, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
-        message: '犯规!对方获得自由球(−50 分)'
+        ...state, pocketed, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
+        message: '犯规!对方获得自由球'
       }
     }
     if (pocketedOthers.length > 0) {
-      scores[me] += gained
-      return { ...state, pocketed, scores, phase: 'play', message: `进球 +${gained} 分,继续击球` }
+      return { ...state, pocketed, phase: 'play', message: `进球,继续击球` }
     }
     return {
-      ...state, pocketed, scores, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
+      ...state, pocketed, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
       message: '换对方击球'
     }
   }
@@ -85,19 +81,17 @@ export function applyShot(state: TenBallState, o: ShotOutcome): TenBallState {
   // 犯规优先:犯规打进 10 号判对方胜(同九球"犯规打进 9 号判负");其余犯规 → 对方任意位置自由球
   if (foul) {
     if (tenIn) {
-      return { ...state, pocketed, scores, phase: 'game-over', winner: (1 - me) as 0 | 1, message: '犯规打进 10 号,判负!' }
+      return { ...state, pocketed, phase: 'game-over', winner: (1 - me) as 0 | 1, message: '犯规打进 10 号,判负!' }
     }
-    scores[me] = Math.max(0, scores[me] - 50)
     return {
-      ...state, pocketed, scores, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
-      message: '犯规!对方获得自由球(−50 分)'
+      ...state, pocketed, phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1,
+      message: '犯规!对方获得自由球'
     }
   }
 
   // 合法打进 10 号:10 号是顺序目标且按声明(球 id + 袋口)进袋 → 获胜
   if (tenIn && target === 10 && called !== null && called.ballId === 10 && o.pocketedPockets?.[10] === called.pocket) {
-    scores[me] += gained
-    return { ...state, pocketed, scores, phase: 'game-over', winner: me, message: '打进 10 号,获胜!' }
+    return { ...state, pocketed, phase: 'game-over', winner: me, message: '打进 10 号,获胜!' }
   }
 
   // 叫球叫袋:进球匹配声明(球 id + 袋口)→ 继续击球;不匹配 → Loss of turn(球留袋、换人、不犯规)
@@ -105,7 +99,7 @@ export function applyShot(state: TenBallState, o: ShotOutcome): TenBallState {
     if (called === null) {
       // 规则层防御:play 阶段未声明目标球(UI 禁止此情况)→ Loss of turn
       return {
-        ...state, pocketed, scores, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
+        ...state, pocketed, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
         message: '未声明目标球,换对方击球'
       }
     }
@@ -113,18 +107,17 @@ export function applyShot(state: TenBallState, o: ShotOutcome): TenBallState {
     // 袋口核验:outcome 缺失袋口信息时按不匹配处理(fail-closed;物理层 GameCanvas 始终携带 pocketedPockets)
     const pocketOk = o.pocketedPockets?.[called.ballId] === called.pocket
     if (ballOk && pocketOk) {
-      scores[me] += gained
-      return { ...state, pocketed, scores, phase: 'play', message: `进球 +${gained} 分,继续击球` }
+      return { ...state, pocketed, phase: 'play', message: `进球,继续击球` }
     }
     return {
-      ...state, pocketed, scores, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
+      ...state, pocketed, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
       message: '未按声明进球,换对方击球'
     }
   }
 
   // 无进球:触球后碰库则合法换人(未触发犯规时);未碰库的犯规已在上方处理
   return {
-    ...state, pocketed, scores, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
+    ...state, pocketed, phase: 'play', currentPlayer: (1 - me) as 0 | 1,
     message: '换对方击球'
   }
 }

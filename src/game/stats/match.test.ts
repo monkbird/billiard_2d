@@ -127,16 +127,16 @@ describe('accumulateMatchStats', () => {
     expect(stats.fouls).toEqual([0, 0])
   })
 
-  it('单杆最高得分：进球 100、连杆第二杆 150', () => {
+  it('无分玩法:单杆得分恒为 0(八球/九球/十球不计分)', () => {
     const stats = emptyMatchStats()
     let prev = createGame('ai')
     let next = applyShot(prev, shot({ pocketedIds: [1] }))
     accumulateMatchStats(stats, prev, next)
-    expect(stats.bestShotScore[0]).toBe(100)
+    expect(stats.bestShotScore[0]).toBe(0)
     prev = next
-    next = applyShot(prev, shot({ pocketedIds: [2] })) // 连杆 ×2：+150
+    next = applyShot(prev, shot({ pocketedIds: [2] })) // 连杆 ×2：仍无分
     accumulateMatchStats(stats, prev, next)
-    expect(stats.bestShotScore[0]).toBe(150)
+    expect(stats.bestShotScore[0]).toBe(0)
   })
 
   it('白球落袋：cuePocketed 累计', () => {
@@ -215,18 +215,18 @@ describe('accumulateMatchStats', () => {
     const stats = emptyMatchStats()
     stats.eightRailCount = 2
     stats.maxRailBeforePot = 3
-    const over: GameState = { ...createGame('online'), phase: 'game-over', winner: 1, scores: [0, 300], message: 'x' }
+    const over: GameState = { ...createGame('online'), phase: 'game-over', winner: 1, scores: [0, 0], message: 'x' }
     const record = buildMatchRecord(over, stats, { mode: 'pvp' }, '2026-08-14 10:00', 'guest')
     expect(record.eightRailCount).toBe(2)
     expect(record.maxRailBeforePot).toBe(3)
     expect(record.onlineRole).toBe('guest')
   })
 
-  it('翻盘记录：落后分差反映在 minLead', () => {
+  it('翻盘记录:无分玩法领先差恒为 0(八球不计分)', () => {
     const stats = emptyMatchStats()
     let prev = createGame('ai')
-    // 玩家 0 犯规（首碰 null）→ 玩家 1 合法连进两杆（首碰花色球，+250）→ 换手 →
-    // 玩家 0 在落后 150 时进球追分
+    // 玩家 0 犯规（首碰 null）→ 玩家 1 连进两杆（streak 统计，无分数）→ 换手 →
+    // 玩家 0 进球追分——scores 恒为 [0,0]，minLead/maxLead 不反映分数差
     let next = applyShot(prev, shot({ firstContactId: null }))
     accumulateMatchStats(stats, prev, next)
     prev = next
@@ -239,21 +239,21 @@ describe('accumulateMatchStats', () => {
     next = applyShot(prev, shot({ firstContactId: 10 })) // 玩家 1 未进球，换手回玩家 0
     accumulateMatchStats(stats, prev, next)
     prev = next
-    next = applyShot(prev, shot({ firstContactId: 1, pocketedIds: [1] })) // 玩家 0 落后时进球追分
+    next = applyShot(prev, shot({ firstContactId: 1, pocketedIds: [1] })) // 玩家 0 进球
     accumulateMatchStats(stats, prev, next)
-    expect(stats.minLead[0]).toBe(-150)
-    expect(stats.maxLead[0]).toBe(0)
+    expect(stats.minLead).toEqual([0, 0])
+    expect(stats.maxLead).toEqual([0, 0])
     expect(stats.fouls).toEqual([1, 0])
   })
 })
 
 describe('buildMatchRecord', () => {
   it('构建完整对局记录（含日期与胜负）', () => {
-    // 玩家 0（全色）清台获胜：pocketed 含全部 7 颗全色球
+    // 玩家 0（全色）清台获胜：pocketed 含全部 7 颗全色球（八球无分，scores 恒为 [0,0]）
     const stats = emptyMatchStats()
     const over: GameState = {
       ...createGame('ai'),
-      phase: 'game-over', winner: 0, scores: [450, 200], message: '获胜',
+      phase: 'game-over', winner: 0, scores: [0, 0], message: '获胜',
       groups: ['solid', 'stripe'],
       pocketed: [1, 2, 3, 4, 5, 6, 7]
     }
@@ -262,12 +262,12 @@ describe('buildMatchRecord', () => {
     expect(record.mode).toBe('ai')
     expect(record.difficulty).toBe('hard')
     expect(record.winner).toBe(0)
-    expect(record.scores).toEqual([450, 200])
+    expect(record.scores).toEqual([0, 0])
     expect(record.pocketedCounts).toEqual([7, 0])
   })
 
   it('PvP 模式 difficulty 为 null', () => {
-    const over: GameState = { ...createGame('pvp'), phase: 'game-over', winner: 1, scores: [0, 150], message: 'x' }
+    const over: GameState = { ...createGame('pvp'), phase: 'game-over', winner: 1, scores: [0, 0], message: 'x' }
     const record = buildMatchRecord(over, emptyMatchStats(), { mode: 'pvp' }, '2026-08-13 16:52')
     expect(record.mode).toBe('pvp')
     expect(record.difficulty).toBeNull()
@@ -299,7 +299,7 @@ describe('rule 字段与旧存档兼容', () => {
     const rec = buildMatchRecord(next, stats, { mode: 'ai' })
     expect(rec.rule).toBe('nineball')
     expect(rec.winner).toBe(0)
-    expect(rec.scores).toEqual([9, 0])
+    expect(rec.scores).toEqual([0, 0]) // 九球无分玩法
     // 非八球无花色归属信息：归组统计记 [0,0]（Task 8 记录的同型口径）
     expect(rec.pocketedCounts).toEqual([0, 0])
   })

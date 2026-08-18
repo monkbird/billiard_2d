@@ -147,80 +147,33 @@ describe('辅助函数', () => {
 })
 
 describe('计分与连杆奖励', () => {
-  it('合法进球 +100/颗', () => {
+  it('合法进球无分数（八球为无分玩法，胜负由打进 8 号判定）', () => {
     const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
-    expect(s.scores[0]).toBe(100)
+    expect(s.scores).toEqual([0, 0])
     const s2 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2, 3] }))
-    expect(s2.scores[0]).toBe(200)
+    expect(s2.scores).toEqual([0, 0])
   })
 
-  it('连续得分杆追加 +50 连杆奖', () => {
+  it('连续得分杆记录连杆（streak 递增）', () => {
     const s1 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
     expect(s1.streak).toBe(1)
     const s2 = applyShot(s1, shot({ firstContactId: 3, pocketedIds: [3] }))
-    expect(s2.scores[0]).toBe(250) // 100 + (100+50)
     expect(s2.streak).toBe(2)
     // 未进球换人：连杆中断
     const s3 = applyShot(s2, shot({ firstContactId: 4, pocketedIds: [] }))
     expect(s3.streak).toBe(0)
   })
 
-  it('犯规 −50，扣到 0 为止', () => {
-    const rich: GameState = { ...midState(), scores: [200, 0] }
-    expect(applyShot(rich, shot({ firstContactId: 9, pocketedIds: [] })).scores[0]).toBe(150)
-    const poor: GameState = { ...midState(), scores: [30, 0] }
-    expect(applyShot(poor, shot({ firstContactId: 9, pocketedIds: [] })).scores[0]).toBe(0)
+  it('犯规不扣分', () => {
+    const rich: GameState = { ...midState(), scores: [0, 0] }
+    expect(applyShot(rich, shot({ firstContactId: 9, pocketedIds: [] })).scores).toEqual([0, 0])
   })
 
-  it('合法打进 8 号获胜 +300', () => {
-    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7], scores: [420, 100] }
+  it('合法打进 8 号获胜', () => {
+    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
     const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))
     expect(s.winner).toBe(0)
-    expect(s.scores[0]).toBe(720)
-  })
-})
-
-describe('反弹奖励计分', () => {
-  it('直射进球（0 库）无奖励', () => {
-    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
-    expect(s.scores[0]).toBe(100)
-  })
-
-  it('碰 1 库进球 +60', () => {
-    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 1 } }))
-    expect(s.scores[0]).toBe(160)
-  })
-
-  it('碰 2 库进球 +180，碰 3 库 +540（非线性递增）', () => {
-    const s2 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 2 } }))
-    expect(s2.scores[0]).toBe(280)
-    const s3 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 3 } }))
-    expect(s3.scores[0]).toBe(640)
-  })
-
-  it('一杆多球：奖励按每颗球分别计算', () => {
-    const s = applyShot(midState(), shot({
-      firstContactId: 2, pocketedIds: [2, 3], railContactCounts: { 2: 1, 3: 2 }
-    }))
-    expect(s.scores[0]).toBe(200 + 60 + 180) // 100×2 + 60 + 180
-  })
-
-  it('犯规进球的进球无奖励', () => {
-    const s = applyShot(midState(), shot({ firstContactId: 9, pocketedIds: [2, 9], railContactCounts: { 2: 3 } }))
-    expect(s.phase).toBe('free-ball')
-    expect(s.scores[0]).toBe(0) // 犯规 −50 扣到 0
-  })
-
-  it('8 号反弹进袋获胜：+300 + 反弹奖励', () => {
-    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
-    const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8], railContactCounts: { 8: 2 } }))
-    expect(s.winner).toBe(0)
-    expect(s.scores[0]).toBe(300 + 180)
-  })
-
-  it('碰库数超过 3 库按 3 库封顶奖励', () => {
-    const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2], railContactCounts: { 2: 5 } }))
-    expect(s.scores[0]).toBe(100 + 540)
+    expect(s.scores).toEqual([0, 0])
   })
 })
 

@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { RULES, isRegisteredRule } from '../game/rules'
 import { countRemaining } from '../game/rules/eightball'
 import type { GameState, RuleModule } from '../game/rules'
 import type { Settings } from './Menu'
 import OnlineStatus from './OnlineStatus'
+import RulesHelp from './RulesHelp'
 import type { NetStatus } from '../game/net/netConn'
 
 const GROUP_LABEL: Record<string, string> = { solid: '全色', stripe: '花色', eight: '8号' }
@@ -24,18 +26,16 @@ const SN_COLOR_SEQ = [16, 17, 18, 19, 20, 21] as const
 const SN_COLOR_LABEL: Record<number, string> = { 16: '黄', 17: '绿', 18: '棕', 19: '蓝', 20: '粉', 21: '黑' }
 const SN_COLOR_HEX: Record<number, string> = { 16: '#f5cd1e', 17: '#1e9e3a', 18: '#8b5a2b', 19: '#1e5fe0', 20: '#f078b8', 21: '#1a1a1a' }
 
-// 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球 scores 为街机大额积分
-// （如 1200，含连杆/反弹奖励），其余玩法为正规分（7:0、57:45），禁止跨玩法套用同一格式化。
-// 种子实现：八球/九球/十球均显示双方分数；14.1 显示进度（当前分 / 150 目标）；
-// 后续玩法接入后在此分支细化（斯诺克真实比分；一袋球 → scores[0] / 8，允许负分）
+// 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球/九球/十球为无分玩法
+// （Rack 胜负制，胜负由打进 8/9/10 号判定，无比分可展示）；14.1 显示进度（当前分 / 150 目标）；
+// 一袋球显示进度（当前分 / 8，允许负分）；斯诺克显示真实比分（罚分制）
 export function formatScore(gameState: GameState): string {
   const [a, b] = gameState.scores
   switch (gameState.rule) {
     case 'eightball':
-      return `${a} : ${b}` // 八球：现有大额积分样式
     case 'nineball':
     case 'tenball':
-      return `${a} : ${b}` // 局内积分（Rack 胜负制，比分仅供 HUD）
+      return '' // 无分玩法：胜负由打进目标球判定，不显示比分
     case 'straight':
       return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
     case 'onepocket':
@@ -57,6 +57,7 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   onlineStatus?: { status: NetStatus; roomCode: string; peerLeft: boolean }
   isHost?: boolean
 }) {
+  const [rulesOpen, setRulesOpen] = useState(false)
   const isAI = settings.mode === 'ai'
   const p1Label = '玩家 1'
   const p2Label = isAI
@@ -110,11 +111,15 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
               <i key={k} className={`ball-dot ${group === 'stripe' ? 'stripe' : ''}`} />
             ))}
         </span>
-        {/* 14.1 显示进度（当前分 / 150 目标）；一袋球显示进度（当前分 / 8）；其余玩法显示原始分 */}
-        <span className="player-score">
+        {/* 无分玩法（八球/九球/十球）显示剩余球数（八球按己方花色、九/十球按台面）；
+            14.1 显示进度（当前分 / 150）；一袋球显示进度（当前分 / 8）；斯诺克显示真实比分。
+            剩余球数为中文+数字混排，走正文字体（展示字体数字基线偏低会错位） */}
+        <span className={`player-score${gameState.rule === 'eightball' || gameState.rule === 'nineball' || gameState.rule === 'tenball' ? ' count' : ''}`}>
           {gameState.rule === 'straight' ? `${gameState.scores[i]} / ${gameState.target}`
             : gameState.rule === 'onepocket' ? `${gameState.scores[i]} / ${gameState.ballsToWin[i]}`
-            : gameState.scores[i]}
+            : gameState.rule === 'snooker' ? gameState.scores[i]
+            : gameState.rule === 'eightball' ? `余 ${countRemaining(gameState, i)}`
+            : `余 ${gameState.rule === 'nineball' ? 9 : 10 - gameState.pocketed.length}`}
         </span>
       </div>
     )
@@ -124,6 +129,7 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
     <div className="hud">
       <div className="hud-bar">
         <button className="hud-btn" onClick={onMenu}>菜单</button>
+        <button className="hud-btn" title="玩法介绍" onClick={() => setRulesOpen(true)}>?</button>
         {onlineStatus && (
           <OnlineStatus
             status={onlineStatus.status}
@@ -189,13 +195,14 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
         <div className="game-over-overlay">
           <div className="game-over-box">
             <h2>{gameState.winner === null ? '平局' : `玩家 ${gameState.winner + 1}${isAI && gameState.winner === 1 ? '（AI）' : ''} 获胜！`}</h2>
-            <p className="final-score">{formatScore(gameState)}</p>
+            {formatScore(gameState) && <p className="final-score">{formatScore(gameState)}</p>}
             <p>{gameState.message}</p>
             <button onClick={onRestart}>再来一局</button>
             <button onClick={onMenu}>返回菜单</button>
           </div>
         </div>
       )}
+      {rulesOpen && <RulesHelp current={gameState.rule} onClose={() => setRulesOpen(false)} />}
     </div>
   )
 }

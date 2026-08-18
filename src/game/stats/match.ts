@@ -112,6 +112,13 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
 // 玩法白名单（normalizeRecord 校验用；单一来源 = settings.ts 的 ALL_RULES，防双列表漂移）
 const RULE_IDS: Rule[] = ALL_RULES
 
+// 有正规比分（胜负由分数判定）的玩法：斯诺克/14.1/一袋球；
+// 八球/九球/十球为无分玩法（Rack 胜负制，胜负由打进 8/9/10 号判定），
+// 统计层不记录比分、成就层不按分数判定
+export function ruleHasScore(rule: Rule): boolean {
+  return rule === 'snooker' || rule === 'straight' || rule === 'onepocket'
+}
+
 // 兼容旧存档/脏数据：v1 存档（仅八球时代）无 rule 字段，缺失或非法值一律回退 eightball。
 // 遵循 storage.ts 的容错校验模式——非法值取默认，不抛错。
 // 入参类型如实声明"rule 可能缺失"（旧存档形状），无需调用方强转

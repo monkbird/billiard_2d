@@ -3,7 +3,7 @@ import { applyRecord, emptyStats, loadStats, saveStats } from './storage'
 import type { MatchRecord } from './match'
 
 const record = (over: Partial<MatchRecord>): MatchRecord => ({
-  rule: 'eightball',
+  rule: 'straight', // 有分玩法（斯诺克/14.1/一袋球）才统计最高分；八球/九球/十球为无分玩法
   date: '2026-08-13 16:52',
   mode: 'ai',
   difficulty: 'medium',
@@ -47,6 +47,15 @@ describe('applyRecord', () => {
   it('PvP 获胜计胜场不计 AI 胜场', () => {
     const { data } = applyRecord(emptyStats(), record({ mode: 'pvp', difficulty: null }))
     expect(data.totals).toEqual({ games: 1, wins: 1, aiWins: 0, currentWinStreak: 1, bestWinStreak: 1, totalPots: 6, pvpGames: 1, pvpWins: 1, onlineGames: 0, onlineWins: 0 })
+  })
+
+  it('无分玩法(八球/九球/十球)不计最高分,最高分只对有分玩法更新', () => {
+    // 八球无分：best 保持 null
+    let { data } = applyRecord(emptyStats(), record({ rule: 'eightball', scores: [300, 0] }))
+    expect(data.best).toBeNull()
+    // 14.1（有分玩法）：best 记录进度分
+    const r2 = applyRecord(data, record({ scores: [300, 0] }))
+    expect(r2.data.best).toEqual({ score: 300, date: '2026-08-13 16:52', mode: 'ai', difficulty: 'medium', winner: 0 })
   })
 
   it('最高分只更新更高的玩家分数', () => {

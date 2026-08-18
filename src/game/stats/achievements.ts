@@ -13,10 +13,6 @@ export interface AchievementDef {
 // 数值递增成就归档：同一主题的阶梯成就折叠为一组（组内顺序即 ACHIEVEMENTS 定义顺序，按数值递增）。
 // 无映射的成就独立展示
 export const ACHIEVEMENT_GROUPS: Record<string, string> = {
-  // 单局得分
-  'grand': '单局得分', 'grand-2000': '单局得分', 'grand-3000': '单局得分', 'grand-4000': '单局得分', 'grand-5000': '单局得分',
-  // 单杆得分
-  'brace': '单杆得分', 'ton-300': '单杆得分', 'ton-400': '单杆得分', 'ton-500': '单杆得分',
   // 单杆进球
   'double-pot': '单杆进球', 'triple-pot': '单杆进球', 'quad-pot': '单杆进球', 'quint-pot': '单杆进球',
   // 连击
@@ -27,10 +23,6 @@ export const ACHIEVEMENT_GROUPS: Record<string, string> = {
   'first-win': '累计胜场', 'veteran': '累计胜场', 'marshal': '累计胜场', 'marshal-50': '累计胜场',
   // 击败 AI
   'ai-slayer': '击败 AI', 'ai-slayer-20': '击败 AI', 'ai-terminator': '击败 AI',
-  // 翻盘逆转
-  'comeback': '翻盘逆转', 'epic-comeback': '翻盘逆转', 'abyss': '翻盘逆转', 'abyss-800': '翻盘逆转',
-  // 领先碾压
-  'iron-wall': '领先碾压', 'crush': '领先碾压', 'crush-800': '领先碾压',
   // 8 号绝杀
   'bank-eight': '8 号绝杀', 'side-eight': '8 号绝杀', 'corner-eight': '8 号绝杀', 'double-bank': '8 号绝杀',
   // 杆数挑战
@@ -42,7 +34,9 @@ export const ACHIEVEMENT_GROUPS: Record<string, string> = {
   // 累计对局
   'first-game': '累计对局', 'marathoner': '累计对局', 'iron-100': '累计对局',
   // 累计进球
-  'pot-century': '累计进球', 'pot-1000': '累计进球'
+  'pot-century': '累计进球', 'pot-1000': '累计进球',
+  // 有分玩法里程碑（斯诺克/14.1/一袋球按各自真实计分）
+  'snooker-century': '斯诺克', 'straight-100': '14.1', 'onepocket-clean': '一袋球'
 }
 
 export function achievementGroup(id: string): string | undefined {
@@ -94,27 +88,14 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'corner-eight', name: '角袋绝杀', desc: '8 号进角袋获胜', icon: '🧭', cat: '技巧' },
   { id: 'double-bank', name: '双库绝杀', desc: '8 号碰 2 次库后进袋获胜', icon: '🎢', cat: '技巧' },
   { id: 'triple-bank', name: '三库奇兵', desc: '任一球碰 3 次库后进袋', icon: '🪂', cat: '技巧' },
-  { id: 'grand', name: '千分俱乐部', desc: '单局得分达到 1000', icon: '💰', cat: '高分·AI' },
-  { id: 'comeback', name: '翻盘之王', desc: '落后 200 分以上反超获胜', icon: '🔄', cat: '高分·AI' },
   { id: 'hard-win', name: '高难度挑战', desc: '战胜困难难度 AI', icon: '🤖', cat: '高分·AI' },
   { id: 'ai-slayer', name: 'AI 克星', desc: '累计击败 AI 5 次', icon: '⚔️', cat: '高分·AI' },
   { id: 'headstart', name: '先声夺人', desc: '开球进球并获胜', icon: '🏁', cat: '高分·AI' },
-  { id: 'iron-wall', name: '铁壁防守', desc: '领先 300 分以上获胜', icon: '🏰', cat: '高分·AI' },
-  { id: 'epic-comeback', name: '逆转狂潮', desc: '落后 300 分以上翻盘获胜', icon: '🌋', cat: '高分·AI' },
-  { id: 'brace', name: '梅开二度', desc: '单杆得分达到 200', icon: '💯', cat: '高分·AI' },
-  { id: 'ton-300', name: '单杆三百', desc: '单杆得分达到 300', icon: '💎', cat: '高分·AI' },
-  { id: 'grand-2000', name: '两千分俱乐部', desc: '单局得分达到 2000', icon: '🏆', cat: '高分·AI' },
   { id: 'pristine', name: '冰清玉洁', desc: '获胜且双方全场零犯规', icon: '🪶', cat: '高分·AI' },
   { id: 'moon-ball', name: '白球永生', desc: '获胜且白球从未落袋', icon: '🌕', cat: '高分·AI' },
-  { id: 'ton-400', name: '单杆四百', desc: '单杆得分达到 400', icon: '💠', cat: '高分·AI' },
-  { id: 'ton-500', name: '单杆五百', desc: '单杆得分达到 500', icon: '🪙', cat: '高分·AI' },
-  { id: 'grand-3000', name: '三千分俱乐部', desc: '单局得分达到 3000', icon: '🗻', cat: '高分·AI' },
-  { id: 'grand-4000', name: '四千分俱乐部', desc: '单局得分达到 4000', icon: '🏔️', cat: '高分·AI' },
-  { id: 'grand-5000', name: '五千分俱乐部', desc: '单局得分达到 5000', icon: '⛰️', cat: '高分·AI' },
-  { id: 'crush', name: '绝对碾压', desc: '领先 500 分以上获胜', icon: '💣', cat: '高分·AI' },
-  { id: 'crush-800', name: '无敌压制', desc: '领先 800 分以上获胜', icon: '👊', cat: '高分·AI' },
-  { id: 'abyss', name: '深渊归来', desc: '落后 500 分以上翻盘获胜', icon: '🌊', cat: '高分·AI' },
-  { id: 'abyss-800', name: '涅槃重生', desc: '落后 800 分以上翻盘获胜', icon: '🕯️', cat: '高分·AI' },
+  { id: 'snooker-century', name: '斯诺克破百', desc: '斯诺克单局得分达到 100', icon: '🎩', cat: '高分·AI' },
+  { id: 'straight-100', name: '百球通关', desc: '14.1 单局得分达到 100', icon: '🎯', cat: '高分·AI' },
+  { id: 'onepocket-clean', name: '一袋零封', desc: '一袋球零封获胜（对手 0 分）', icon: '🧺', cat: '高分·AI' },
   { id: 'ai-terminator', name: 'AI 终结者', desc: '累计击败 AI 50 次', icon: '☠️', cat: '高分·AI' }
 ]
 
@@ -179,27 +160,15 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('triple-bank', record.maxRailBeforePot >= 3)
 
   // 高分与 AI
-  unlock('grand', record.scores[0] >= 1000)
-  unlock('comeback', record.winner === 0 && record.minLead[0] <= -200)
   unlock('hard-win', record.mode === 'ai' && record.difficulty === 'hard' && record.winner === 0)
   unlock('ai-slayer', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 5)
   unlock('headstart', record.winner === 0 && record.breakPotted)
-  unlock('iron-wall', record.winner === 0 && record.maxLead[0] >= 300)
-  unlock('epic-comeback', record.winner === 0 && record.minLead[0] <= -300)
-  unlock('brace', Math.max(record.bestShotScore[0], record.bestShotScore[1]) >= 200)
-  unlock('ton-300', Math.max(record.bestShotScore[0], record.bestShotScore[1]) >= 300)
-  unlock('grand-2000', record.scores[0] >= 2000)
   unlock('pristine', record.winner === 0 && record.fouls[0] + record.fouls[1] === 0)
   unlock('moon-ball', record.winner === 0 && record.cuePocketed[0] === 0)
-  unlock('ton-400', Math.max(record.bestShotScore[0], record.bestShotScore[1]) >= 400)
-  unlock('ton-500', Math.max(record.bestShotScore[0], record.bestShotScore[1]) >= 500)
-  unlock('grand-3000', record.scores[0] >= 3000)
-  unlock('grand-4000', record.scores[0] >= 4000)
-  unlock('grand-5000', record.scores[0] >= 5000)
-  unlock('crush', record.winner === 0 && record.maxLead[0] >= 500)
-  unlock('crush-800', record.winner === 0 && record.maxLead[0] >= 800)
-  unlock('abyss', record.winner === 0 && record.minLead[0] <= -500)
-  unlock('abyss-800', record.winner === 0 && record.minLead[0] <= -800)
+  // 有分玩法里程碑：按各自真实计分规则判定（斯诺克单局 100 分 / 14.1 单局 100 分 / 一袋球零封）
+  unlock('snooker-century', record.rule === 'snooker' && record.scores[0] >= 100)
+  unlock('straight-100', record.rule === 'straight' && record.scores[0] >= 100)
+  unlock('onepocket-clean', record.rule === 'onepocket' && record.winner === 0 && record.scores[1] === 0)
   unlock('ai-terminator', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 50)
 
   return fresh

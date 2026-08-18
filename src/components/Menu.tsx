@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Difficulty } from '../game/ai/aiPlayer'
 import { loadSettings, saveSettings } from '../game/settings'
 import type { Settings } from '../game/settings'
@@ -29,6 +29,55 @@ const RULE_HINT: Record<Rule, string> = {
   onepocket: '只进自己认领的袋口 · 先 8 颗胜'
 }
 
+// 自定义下拉：闭合只显示 label（居中），展开显示 desc
+function Dropdown<T extends string>({ options, value, onChange }: {
+  options: Array<{ value: T; label: string; desc?: string; disabled?: boolean }>
+  value: T
+  onChange: (v: T) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+  const current = options.find((o) => o.value === value)!
+  return (
+    <div className="menu-select-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={`menu-select${open ? ' open' : ''}`}
+        onClick={(e) => {
+          setOpen((o) => !o)
+          e.currentTarget.blur()
+        }}
+      >
+        {current.label}
+      </button>
+      {open && (
+        <ul className="menu-select-list">
+          {options.map((o) => (
+            <li key={o.value}>
+              <button
+                type="button"
+                className={o.value === value ? 'active' : ''}
+                disabled={o.disabled}
+                onClick={() => { onChange(o.value); setOpen(false) }}
+              >
+                {o.desc ?? o.label}{o.disabled && '（开发中）'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export default function Menu({ onStart, onStats, onOnline }: {
   onStart: (s: Settings) => void
   onStats: () => void
@@ -47,33 +96,39 @@ export default function Menu({ onStart, onStats, onOnline }: {
 
   return (
     <div className="menu">
-      <h1><span className="title-en">2D</span> 桌面台球</h1>
-      <p className="menu-sub">EIGHT BALL · 黑八俱乐部</p>
+      <h1>桌面台球</h1>
+      <p className="menu-sub">六大玩法 · 一杆到底</p>
       <div className="menu-divider">◆</div>
+      <div className="menu-group-row">
+        <div className="menu-group">
+          <label>玩法</label>
+          <Dropdown<Rule>
+            value={rule}
+            onChange={setRule}
+            options={(Object.keys(RULES_LABEL) as Rule[]).map((r) => ({
+              value: r,
+              label: RULES_LABEL[r],
+              disabled: !isRegisteredRule(r)
+            }))}
+          />
+        </div>
+        <div className="menu-group">
+          <label>操作方式</label>
+          <Dropdown<'drag' | 'point'>
+            value={control}
+            onChange={setControl}
+            options={[
+              { value: 'drag', label: '拖拽式', desc: '拖拽式（向后拉杆）' },
+              { value: 'point', label: '指向式', desc: '指向式（指向+滚轮调力）' }
+            ]}
+          />
+        </div>
+      </div>
       <div className="menu-group">
         <label>对战模式</label>
         <div className="menu-row">
           <button className={mode === 'pvp' ? 'active' : ''} onClick={() => setMode('pvp')}>双人对战</button>
           <button className={mode === 'ai' ? 'active' : ''} onClick={() => setMode('ai')}>对战 AI</button>
-        </div>
-      </div>
-      <div className="menu-group">
-        <label>玩法</label>
-        <div className="menu-row">
-          {/* 未登记玩法（Object.keys(RULES) 动态判定）禁用 + 开发中标注；规则登记后自动可点 */}
-          {(Object.keys(RULES_LABEL) as Rule[]).map((r) => {
-            const registered = isRegisteredRule(r)
-            return (
-              <button
-                key={r}
-                className={rule === r ? 'active' : ''}
-                disabled={!registered}
-                onClick={() => setRule(r)}
-              >
-                {RULES_LABEL[r]}{!registered && ' 开发中'}
-              </button>
-            )
-          })}
         </div>
       </div>
       {mode === 'ai' && (
@@ -89,13 +144,6 @@ export default function Menu({ onStart, onStats, onOnline }: {
         </div>
       )}
       <div className="menu-group">
-        <label>操作方式</label>
-        <div className="menu-row">
-          <button className={control === 'drag' ? 'active' : ''} onClick={() => setControl('drag')}>拖拽式（向后拉杆）</button>
-          <button className={control === 'point' ? 'active' : ''} onClick={() => setControl('point')}>指向式（指向+滚轮调力）</button>
-        </div>
-      </div>
-      <div className="menu-group">
         <label>
           <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} /> 音效
         </label>
@@ -105,7 +153,7 @@ export default function Menu({ onStart, onStats, onOnline }: {
         <button className="stats-btn" onClick={onStats}>成就 · 战绩</button>
         <button className="stats-btn" onClick={onOnline}>局域网联机</button>
       </div>
-      <p className="menu-hint">规则：{RULE_HINT[rule]}</p>
+      <p className="menu-hint"><span key={rule}>规则：{RULE_HINT[rule]}</span></p>
     </div>
   )
 }

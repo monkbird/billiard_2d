@@ -12,17 +12,14 @@ const base = {
   needsRerack: false
 }
 
-describe('formatScore(比分按 rule 分发,八球 scores 契约保护)', () => {
-  it('八球显示现有大额积分样式(街机积分,如 1200 含连杆/反弹奖励)', () => {
-    const g: GameState = { ...base, rule: 'eightball', groups: [null, null], scores: [1200, 950], streak: 0 }
-    expect(formatScore(g)).toBe('1200 : 950')
-  })
-
-  it('九球/十球显示局内积分(正规分,如 7:0)', () => {
-    const nine: GameState = { ...base, rule: 'nineball', scores: [7, 0], onBreak: false }
-    expect(formatScore(nine)).toBe('7 : 0')
-    const ten: GameState = { ...base, rule: 'tenball', scores: [3, 2], called: null }
-    expect(formatScore(ten)).toBe('3 : 2')
+describe('formatScore(比分按 rule 分发,无分玩法契约保护)', () => {
+  it('八球/九球/十球为无分玩法,不显示比分', () => {
+    const eight: GameState = { ...base, rule: 'eightball', groups: [null, null], scores: [0, 0], streak: 0 }
+    expect(formatScore(eight)).toBe('')
+    const nine: GameState = { ...base, rule: 'nineball', scores: [0, 0], onBreak: false }
+    expect(formatScore(nine)).toBe('')
+    const ten: GameState = { ...base, rule: 'tenball', scores: [0, 0], called: null }
+    expect(formatScore(ten)).toBe('')
   })
 
   it('14.1 显示进度分(当前分 / 150 目标)', () => {
