@@ -68,9 +68,10 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   // 白球落袋（需 outcome：next 状态不区分犯规类型）
   if (outcome && outcome.pocketedIds.includes(0)) stats.cuePocketed[me]++
 
-  // 8 号进袋方式（需 outcome：袋口索引与碰库信息只在事件流里）
+  // 8 号进袋方式（需 outcome：袋口索引与碰库信息只在事件流里）。
+  // 仅八球局统计——十球无 8 号、斯诺克 id 8 是红球，防止跨玩法污染 8 号绝杀系列成就
   const eightPocketed = outcome?.pocketedIds.includes(8) ?? false
-  if (eightPocketed && outcome) {
+  if (eightPocketed && outcome && next.rule === 'eightball') {
     stats.eightPocketIdx = outcome.pocketedPockets?.[8] ?? -1
     stats.eightViaRail = outcome.railContactBallIds?.includes(8) ?? false
     stats.eightRailCount = outcome.railContactCounts?.[8] ?? 0
@@ -83,10 +84,11 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   }
 
   // 开球事件：break 阶段结束的那一杆。8 号进袋重摆时 pocketed 不更新（myPotted=0），
-  // 但 8 号确实入袋——needsRerack 即视为开球进球 + 开球绝杀
+  // 但 8 号确实入袋——needsRerack 即视为开球进球 + 开球绝杀。
+  // 开球绝杀仅八球局判定（十球开球进 10 号重摆是 10 号不是 8 号,不误解锁"开球绝杀"）
   if (prev.phase === 'break') {
     if (myPotted > 0 || next.needsRerack) stats.breakPotted = true
-    if (next.needsRerack) stats.breakEight = true
+    if (next.needsRerack && next.rule === 'eightball') stats.breakEight = true
     stats.breakPottedCount += myPotted + (next.needsRerack ? 1 : 0)
   }
 

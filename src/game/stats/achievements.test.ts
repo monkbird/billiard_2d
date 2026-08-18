@@ -253,10 +253,13 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ rule: 'onepocket', winner: 1, scores: [0, 8] }), totals())).not.toContain('onepocket-clean')
   })
 
-  it('零封：获胜且对方一球未进', () => {
+  it('零封：仅八球局可判(获胜且对方一球未进;pocketedCounts 仅八球有归属统计)', () => {
     expect(ids(base({ pocketedCounts: [7, 0] }), totals())).toContain('shutout')
     expect(ids(base({ pocketedCounts: [5, 2] }), totals())).not.toContain('shutout')
     expect(ids(base({ pocketedCounts: [0, 7], winner: 1 }), totals())).toContain('shutout')
+    // 防误解锁:非八球局 pocketedCounts 恒 [0,0](无花色归属),不限玩法会任何胜利都解锁
+    expect(ids(base({ rule: 'snooker', winner: 0 }), totals())).not.toContain('shutout')
+    expect(ids(base({ rule: 'nineball', winner: 0 }), totals())).not.toContain('shutout')
   })
 
   it('一杆四响：单杆连进 4 球', () => {

@@ -29,23 +29,30 @@ describe('straight', () => {
     expect(n.scores[0]).toBe(1)
   })
 
-  it('未按声明进球 = Loss of turn', () => {
+  it('未按声明进球 = Loss of turn:进袋球摆回置球点(评审修订)', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [5], called: C(3, 0) })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(1)
+    expect(n.spotPending).toContain(5) // 蒙进的 5 号摆回,不留袋
+    expect(n.pocketed).not.toContain(5)
+    expect(n.scores).toEqual([0, 0])
   })
 
-  it('携带袋口信息时声明袋口不匹配 = Loss of turn(袋口核验)', () => {
+  it('携带袋口信息时声明袋口不匹配 = Loss of turn(袋口核验),进袋球摆回', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [3], pocketedPockets: { 3: 2 }, called: C(3, 0) })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(1)
+    expect(n.spotPending).toContain(3)
+    expect(n.pocketed).not.toContain(3)
   })
 
-  it('犯规:白球进袋罚 1 分给对方 + D 区约束', () => {
-    const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [0], called: C(3, 0) })
+  it('犯规:白球进袋罚 1 分给对方 + D 区约束,进袋球摆回', () => {
+    const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [0, 5], called: C(3, 0) })
     expect(n.phase).toBe('free-ball')
     expect(n.scores[1]).toBe(1)
     expect(n.currentPlayer).toBe(1)
+    expect(n.spotPending).toContain(5) // 犯规同进的 5 号摆回,不留袋
+    expect(n.pocketed).not.toContain(5)
   })
 
   it('未碰库且无进球犯规', () => {

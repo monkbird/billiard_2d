@@ -111,6 +111,26 @@ describe('accumulateMatchStats', () => {
     expect(stats.shots[0]).toBe(1)
   })
 
+  it('跨玩法防污染：十球开球进 10 号重摆不置 breakEight（10 号不是 8 号,防误解锁"开球绝杀"）', () => {
+    const stats = emptyMatchStats()
+    const prev = RULES.tenball.createGame('ai')
+    const next = RULES.tenball.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [10] })
+    expect(next.needsRerack).toBe(true) // 开球进 10 号重摆
+    accumulateMatchStats(stats, prev, next)
+    expect(stats.breakEight).toBe(false)
+    expect(stats.breakPotted).toBe(true) // 开球进球通用统计保留
+  })
+
+  it('跨玩法防污染：斯诺克打进 8 号红球不记录 8 号绝杀统计（id 8 是红球）', () => {
+    const stats = emptyMatchStats()
+    const prev = RULES.snooker.createGame('ai')
+    const next = RULES.snooker.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [8] })
+    accumulateMatchStats(stats, prev, next, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [8], pocketedPockets: { 8: 3 }, railContactBallIds: [8], railContactCounts: { 8: 2 } })
+    expect(stats.eightPocketIdx).toBe(-1)
+    expect(stats.eightViaRail).toBe(false)
+    expect(stats.eightRailCount).toBe(0)
+  })
+
   it('双方击球统计互不混淆', () => {
     const stats = emptyMatchStats()
     let prev = createGame('ai')
@@ -127,16 +147,16 @@ describe('accumulateMatchStats', () => {
     expect(stats.fouls).toEqual([0, 0])
   })
 
-  it('无分玩法:单杆得分恒为 0(八球/九球/十球不计分)', () => {
+  it('八球街机分:单杆得分记录为 +100/杆(仅展示,胜负仍按 Rack)', () => {
     const stats = emptyMatchStats()
     let prev = createGame('ai')
     let next = applyShot(prev, shot({ pocketedIds: [1] }))
     accumulateMatchStats(stats, prev, next)
-    expect(stats.bestShotScore[0]).toBe(0)
+    expect(stats.bestShotScore[0]).toBe(100)
     prev = next
-    next = applyShot(prev, shot({ pocketedIds: [2] })) // 连杆 ×2：仍无分
+    next = applyShot(prev, shot({ pocketedIds: [2] })) // 连杆 ×2:单杆 100+50
     accumulateMatchStats(stats, prev, next)
-    expect(stats.bestShotScore[0]).toBe(0)
+    expect(stats.bestShotScore[0]).toBe(150)
   })
 
   it('白球落袋：cuePocketed 累计', () => {
@@ -222,11 +242,11 @@ describe('accumulateMatchStats', () => {
     expect(record.onlineRole).toBe('guest')
   })
 
-  it('翻盘记录:无分玩法领先差恒为 0(八球不计分)', () => {
+  it('翻盘记录:八球街机分反映领先差(仅展示,胜负仍按 Rack)', () => {
     const stats = emptyMatchStats()
     let prev = createGame('ai')
-    // 玩家 0 犯规（首碰 null）→ 玩家 1 连进两杆（streak 统计，无分数）→ 换手 →
-    // 玩家 0 进球追分——scores 恒为 [0,0]，minLead/maxLead 不反映分数差
+    // 玩家 0 犯规(-50)→ 玩家 1 连进两杆(+100、+100+50 连杆)→ 换手 →
+    // 玩家 0 进球追分——minLead/maxLead 按街机分差值记录
     let next = applyShot(prev, shot({ firstContactId: null }))
     accumulateMatchStats(stats, prev, next)
     prev = next
@@ -241,8 +261,10 @@ describe('accumulateMatchStats', () => {
     prev = next
     next = applyShot(prev, shot({ firstContactId: 1, pocketedIds: [1] })) // 玩家 0 进球
     accumulateMatchStats(stats, prev, next)
-    expect(stats.minLead).toEqual([0, 0])
-    expect(stats.maxLead).toEqual([0, 0])
+    // 玩家 0(击球时):0 → 犯规扣分触底 0 → 进球追分 −150(对 250):minLead=−150
+    // 玩家 1(击球时):0 → +100 → +250(连杆):minLead=0, maxLead=250
+    expect(stats.minLead).toEqual([-150, 0])
+    expect(stats.maxLead).toEqual([0, 250])
     expect(stats.fouls).toEqual([1, 0])
   })
 })
@@ -299,7 +321,7 @@ describe('rule 字段与旧存档兼容', () => {
     const rec = buildMatchRecord(next, stats, { mode: 'ai' })
     expect(rec.rule).toBe('nineball')
     expect(rec.winner).toBe(0)
-    expect(rec.scores).toEqual([0, 0]) // 九球无分玩法
+    expect(rec.scores).toEqual([9, 0]) // 九球进 9 号获胜杆照记分(仅展示,Rack 胜负制)
     // 非八球无花色归属信息：归组统计记 [0,0]（Task 8 记录的同型口径）
     expect(rec.pocketedCounts).toEqual([0, 0])
   })

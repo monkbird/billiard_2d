@@ -26,12 +26,12 @@ describe('nineball', () => {
     expect(legalTargets({ ...g, phase: 'play', pocketed: [1, 2, 3] })).toEqual([4])
   })
 
-  it('顺序合法:先碰最小号且进球,继续击球(无分数)', () => {
+  it('顺序合法:先碰最小号且进球,继续击球并记分(进 n 号 +n)', () => {
     const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false }
     const n = shot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [1] })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
-    expect(n.scores).toEqual([0, 0])
+    expect(n.scores).toEqual([1, 0])
   })
 
   it('未先碰最小号犯规,对方任意位置自由球', () => {
@@ -76,15 +76,17 @@ describe('nineball', () => {
     expect(confirmCuePlaced(g).phase).toBe('play')
   })
 
-  it('犯规后进球不定目标:对方自由球后从最小号继续', () => {
-    // 犯规杆打进 3 号,下一杆最小号仍是 1(3 号留在袋内)
+  it('犯规后进球摆回置球点(评审修订):下一杆最小号仍是 1', () => {
+    // 犯规杆(未先碰最小号)打进 3 号:3 号摆回置球点(spotPending),不计分
     const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false }
     const n = shot(g, { firstContactId: 4, railContact: true, railAfterContact: true, pocketedIds: [3] })
     expect(n.phase).toBe('free-ball')
+    expect(n.spotPending).toContain(3) // 犯规进袋球摆回
+    expect(n.pocketed).not.toContain(3) // 不再留袋
     expect(legalTargets({ ...n, phase: 'play' as const })).toEqual([1])
   })
 
-  it('犯规不扣分:仅对方自由球(无分玩法)', () => {
+  it('犯规不扣分:仅对方自由球 + 进袋球摆回(无分玩法)', () => {
     const g = { ...createGame('ai'), phase: 'play' as const, onBreak: false }
     const n = shot(g, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [] })
     expect(n.phase).toBe('free-ball')

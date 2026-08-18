@@ -30,6 +30,9 @@ export interface ShotOutcome {
   // 十球/14.1 叫球叫袋：本杆声明目标（球 id + 袋口下标）。规则层消费；
   // 可选字段向后兼容——八球/九球等玩法不传时行为不变
   called?: { ballId: number; pocket: number }
+  // 斯诺克：本杆停球后白球是否被斯诺克（白球到每个合法目标的直线均被其他球遮挡）。
+  // App 层在物理结算后用球位计算并传入——规则层无几何能力；非斯诺克玩法不传
+  snookered?: boolean
   // 统计扩展（applyShot 不消费，透传给对局统计层）：
   // 球 id → 袋口索引（table.pockets 下标）；本杆内碰过库的球 id 集合（翻袋判定用）；
   // 球 id → 本杆碰库次数（多库反弹成就判定用）
@@ -40,12 +43,14 @@ export interface ShotOutcome {
 
 export type GameState = BaseGameState & (
   | { rule: 'eightball'; groups: [BallGroup | null, BallGroup | null]; scores: [number, number]; streak: number }
-  | { rule: 'nineball';  scores: [number, number]; onBreak: boolean }
-  | { rule: 'tenball';   scores: [number, number]; called: { ballId: number; pocket: number } | null }
+  | { rule: 'nineball';  scores: [number, number]; onBreak: boolean; spotPending: number[] }
+  | { rule: 'tenball';   scores: [number, number]; called: { ballId: number; pocket: number } | null;
+      spotPending: number[] }
   | { rule: 'snooker';   scores: [number, number]; redsLeft: number; colorOn: number | null;
-      freeBall: number | null; spotPending: number[]; currentColorIdx: number; replayBlack: boolean }
+      freeBall: number | null; freeBallPending: boolean; spotPending: number[]; currentColorIdx: number;
+      colorSeqActive: boolean; replayBlack: boolean; missPending: boolean; missFoulPlayer: 0 | 1 }
   | { rule: 'straight';  scores: [number, number]; target: number; breakBallId: number | null;
-      called: { ballId: number; pocket: number } | null }
+      called: { ballId: number; pocket: number } | null; spotPending: number[] }
   | { rule: 'onepocket'; scores: [number, number]; pockets: [number | null, number | null];
       ballsToWin: [number, number]; pocketedBy: [number[], number[]]; spotFromPocket: boolean;
       spotPending: number[] /*开球进球/拿球复位的待摆回球*/ }

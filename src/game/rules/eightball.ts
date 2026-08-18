@@ -1,5 +1,7 @@
 // 八球规则模块:RuleModule 接口实现(判别联合 GameState 的 eightball 成员)。
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
+// 计分(街机分,仅展示:胜负由打进 8 号判定):合法进球 +100/颗、连杆追加 +50/杆、
+// 犯规 −50(犯规者)、打进 8 号获胜 +300。
 import { ballGroup } from '../types'
 import type { Ball, BallGroup } from '../types'
 import { rackBalls as tableRackBalls } from '../table'
@@ -56,6 +58,7 @@ export function applyShot(state: EightBallState, outcome: ShotOutcome): EightBal
   const myGroup = state.groups[me]
   const eightIn = pocketedOthers.includes(8)
   const eightIsLegal = myGroup !== null && countRemaining(state, me) === 0
+  const scores: [number, number] = [...state.scores]
 
   // 犯规判定。"有球碰库"豁免按标准规则用触球后碰库（railAfterContact）：
   // 白球先碰库再轻蹭目标球、之后无球碰库无进球是真实犯规，整杆任何碰库（railContact）会误判合法
@@ -78,11 +81,12 @@ export function applyShot(state: EightBallState, outcome: ShotOutcome): EightBal
     return { ...state, needsRerack: true, message: '开球8号进袋，重摆重开' }
   }
 
-  // 8 号进袋胜负（非开球阶段）
+  // 8 号进袋胜负（非开球阶段）;打进 8 号获胜 +300 街机分(仅展示)
   if (eightIn) {
     if (foul) return gameOver(state, opp, '犯规打进8号球，判负！')
     if (eightIsLegal) {
-      return { ...gameOver(state, me, `玩家${me + 1}打进8号球，获胜！`) }
+      scores[me] += 300
+      return { ...gameOver(state, me, `玩家${me + 1}打进8号球，获胜！`), scores }
     }
     return gameOver(state, opp, '未清完己方球打进8号，判负！')
   }
@@ -101,8 +105,10 @@ export function applyShot(state: EightBallState, outcome: ShotOutcome): EightBal
   }
 
   if (foul) {
+    // 犯规:街机分 −50(犯规者,扣到 0 为止);花色不定(进球不归属)
+    scores[me] = Math.max(0, scores[me] - 50)
     return {
-      ...state, pocketed, groups, streak: 0,
+      ...state, pocketed, groups, streak: 0, scores,
       phase: 'free-ball', currentPlayer: opp,
       message: '犯规！对方获得自由球'
     }
@@ -113,9 +119,11 @@ export function applyShot(state: EightBallState, outcome: ShotOutcome): EightBal
   )
   const myPotted = myPottedIds.length
   if (myPotted > 0) {
+    // 街机分:合法进球 +100/颗 + 连杆追加 +50/杆(连续得分杆,首杆无追加)
     const streak = state.streak + 1
+    scores[me] += myPotted * 100 + (streak >= 2 ? 50 : 0)
     return {
-      ...state, pocketed, groups, streak,
+      ...state, pocketed, groups, streak, scores,
       phase: 'play',
       message: streak > 1
         ? `连杆 ×${streak}！继续击球`
@@ -123,7 +131,7 @@ export function applyShot(state: EightBallState, outcome: ShotOutcome): EightBal
     }
   }
   return {
-    ...state, pocketed, groups, streak: 0,
+    ...state, pocketed, groups, streak: 0, scores,
     phase: 'play', currentPlayer: opp,
     message: pocketedOthers.length > 0 ? '对方球入袋，换对方击球' : '换对方击球'
   }

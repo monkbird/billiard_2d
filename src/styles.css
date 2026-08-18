@@ -494,6 +494,23 @@ body {
 .free-ball-btn.active {
   box-shadow: 0 0 0 2px var(--brass), 0 0 8px rgba(201, 165, 92, 0.55);
 }
+.miss-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+}
+.miss-btn {
+  background: rgba(201, 165, 92, 0.15);
+  border: 1px solid rgba(201, 165, 92, 0.5);
+  color: var(--brass-bright);
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+.miss-btn:hover { background: rgba(201, 165, 92, 0.3); }
 
 /* ===== 结算 ===== */
 .game-over-overlay {

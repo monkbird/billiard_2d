@@ -1,23 +1,26 @@
 // 斯诺克规则模块:RuleModule 接口实现(判别联合 GameState 的 snooker 成员)。
 // 规则要点(spec 4.3 + 计划 Task 17):
-// 红彩交替——红球阶段目标为红球(进红每颗 +1、redsLeft-1、colorOn=BLACK,2D 简化:进红后彩球目标恒为黑球);
+// 红彩交替——红球阶段目标为红球(进红每颗 +1、redsLeft-1、colorOn=默认最高分在台彩球,
+// 玩家可经 HUD 改选彩球目标,进彩按彩球分值记分后复位,回红球阶段);
 // 红后打彩:恰为 colorOn 单颗进袋 → +VALUE、spotPending 复位、回红球阶段(最后一颗红后 → 直接进入彩球顺序黄球);
 // 红球清完按 COLOR_SEQ 顺序打彩(currentColorIdx 推进),不再复位;
 // 犯规罚分 4 起,按最高相关球(VALUE[first]/VALUE[colorOn]/VALUE[进袋彩球])上浮,加给对方;
 // 白球处置区分两类:in-off(白球进袋)→ phase 'free-ball' 对方 D 区手摆;普通犯规 → 白球原位,
 // phase 保持 'play' 对方从原位击球;
-// free ball(计划 Task 18 接线):犯规结算自动指定最高分彩球(BLACK)当自由球——2D 简化,
-// 不判定"是否被斯诺克"(引擎无法评估遮挡),红球未清(redsLeft>0)即授予;玩家可经 HUD 改选;
-// 彩球阶段(redsLeft=0)犯规不授予(简化:引擎无法评估遮挡,保持无自由球,手动指定不受限);
-// 自由球结算按当时台面阶段:红球阶段——指定彩球当红球打(+1 分后复位,彩球目标回 BLACK);
-// 彩球阶段——指定彩球当 colorOn 打(记 colorOn 分值后复位,目标保持 colorOn 不消耗球序);
+// free ball(评审修订):犯规且白球被斯诺克(白球到所有合法目标的直线被其他球遮挡,
+// App 层经 outcome.snookered 传入)才授予——freeBallPending=true 待玩家指定;
+// 玩家经 HUD 指定后 freeBall=指定球;指定彩球当红球打(+1 分后复位,彩球目标回默认)——
+// 彩球阶段(redsLeft=0)被斯诺克同样授予,指定彩球当 colorOn 打(记 colorOn 分值后复位,
+// 目标保持 colorOn 不消耗球序);
 // free ball:legalTargets = [指定彩球, ...在台红球](指定彩球与真红球并列合法首碰,借球线路保留);
-// 指定彩球当红球打,进袋记 1 分后 spotPending 复位;
-// 平局黑球:彩球阶段黑球进袋后双方同分 → replayBlack + needsRerack + phase 'free-ball'
-// (白球回 D 区开球,保留开球博弈),currentColorIdx 复位 5(黑球局),currentPlayer 保持进黑球者;
-// miss 不实现(引擎无法判定意图):空杆按普通犯规罚分 + 换人;
+// miss(评审修订):犯规但未碰合法目标球、白球未进袋、未被斯诺克、目标球在台 → 判 miss,
+// 对方可选择原位继续或重摆重打(App 层恢复击球前球位快照,犯规者重新击球);miss 不授自由球;
+// 平局黑球(评审修订):replayBlack 加赛中打进黑球直接判胜,不再 +7 分;
 // 换人重置:任何换人路径红球未清(redsLeft>0)时 colorOn=null——否则新选手被旧 colorOn
 // 强制先碰彩球罚 7 分;彩球阶段(redsLeft=0)换人时 colorOn 保持推进值;
+// colorSeqActive:彩球顺序是否已激活——红清完后"最后一红的彩球杆"仍在红球语义
+// (红球阶段彩球进袋记分后复位),该杆进彩后才激活顺序进入彩球阶段(黄→…→黑);
+// 死锁态(最后一红被犯规打进、colorOn=null)顺序未激活但按彩球阶段语义打黄球推进;
 // 犯规杆进球全部无效不给分:红球离台(redsLeft 减),彩球全部 spotPending 复位(标准规则);
 // 彩球复位优先级(spotTargetPos):自身点位 → 最高分空点位 → 沿点位纵向向顶库找空位(超右库边反向)。
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
@@ -27,6 +30,8 @@ import type { TableGeom } from '../table'
 import type { BallAppearance, BaseGameState, MatchMode, ShotOutcome } from './types'
 import { BALL_COLOR, hexRgb } from '../render/textures'
 import { BALL_RADIUS, TABLE_H, TABLE_W } from '../physics/constants'
+import { rayBallHit } from '../prediction/trajectory'
+import { vDist, vNorm, vSub } from '../physics/vec'
 import type { Vec2 } from '../physics/vec'
 
 // 彩球 id 常量与分值(计划给定值)
@@ -50,20 +55,27 @@ const SN_COLORS: Record<number, string> = {
   16: '#f5cd1e', 17: '#1e9e3a', 18: '#8b5a2b', 19: '#1e5fe0', 20: '#f078b8', 21: '#1a1a1a'
 }
 
-// 斯诺克变体状态:redsLeft 红球剩余、colorOn 当前目标彩球(红球阶段 null/进红后为简化目标 BLACK)、
-// freeBall 指定彩球(红球阶段当红球打 +1 复位;彩球阶段当 colorOn 打记 colorOn 分值复位;
-// 犯规结算自动指定 BLACK,玩家可改选)、
+// 斯诺克变体状态:redsLeft 红球剩余、colorOn 当前目标彩球(红球阶段进红后为彩球目标,
+// 默认最高分在台彩球、玩家可经 HUD 改选;彩球阶段为顺序推进值)、
+// freeBall 已指定的自由球(红球阶段当红球打 +1 复位;彩球阶段当 colorOn 打记 colorOn 分值复位)、
+// freeBallPending 自由球资格待指定(犯规且被斯诺克授予,玩家经 HUD 指定后转 freeBall)、
 // spotPending 待复位彩球、currentColorIdx 红球清完后彩球顺序推进(0-5 黄→黑)、
-// replayBlack 平局黑球加赛标记
+// colorSeqActive 彩球顺序是否已激活(红清完最后一红彩球杆仍在红球语义,进彩后激活)、
+// replayBlack 平局黑球加赛标记、missPending 犯规判 miss 待对方选择(原位继续/重摆重打)、
+// missFoulPlayer miss 犯规者(重摆后换回重打)
 export interface SnookerState extends BaseGameState {
   rule: 'snooker'
   scores: [number, number]
   redsLeft: number
   colorOn: number | null
   freeBall: number | null
+  freeBallPending: boolean
   spotPending: number[]
   currentColorIdx: number
+  colorSeqActive: boolean
   replayBlack: boolean
+  missPending: boolean
+  missFoulPlayer: 0 | 1
 }
 
 export function createGame(mode: MatchMode): SnookerState {
@@ -80,9 +92,13 @@ export function createGame(mode: MatchMode): SnookerState {
     redsLeft: 15,
     colorOn: null,
     freeBall: null,
+    freeBallPending: false,
     spotPending: [],
     currentColorIdx: 0,
-    replayBlack: false
+    colorSeqActive: false,
+    replayBlack: false,
+    missPending: false,
+    missFoulPlayer: 0
   }
 }
 
@@ -98,6 +114,56 @@ export function legalTargets(state: SnookerState): number[] {
 // 当前目标彩球(彩球阶段):colorOn 为 null(红清后刚进入顺序)时按 COLOR_SEQ[currentColorIdx] 推导
 function currentTarget(state: SnookerState): number | null {
   return state.colorOn ?? COLOR_SEQ[state.currentColorIdx] ?? null
+}
+
+// 彩球目标默认选择(红球阶段进红后):按分值降序选不在待复位列表中的最高分在台彩球
+// (复位中的球尚未回台,不可选为目标)
+export function pickColorOn(spotPending: number[]): number {
+  for (const id of [...COLOR_SEQ].sort((a, b) => VALUE[b] - VALUE[a])) {
+    if (!spotPending.includes(id)) return id
+  }
+  return BLACK // 全部在复位中(理论不可达):兜底黑球
+}
+
+// 可指定的彩球 id 列表(自由球/彩球目标选择器):不在 pocketed(彩球阶段永久离台)且不在
+// spotPending(待复位,未回台)的彩球,按分值降序(AI 默认取最高分取 [0])
+export function availableColorIds(state: SnookerState): number[] {
+  return [21, 20, 19, 18, 17, 16].filter(
+    (id) => !state.pocketed.includes(id) && !state.spotPending.includes(id)
+  )
+}
+
+// 白球是否被斯诺克:从 cuePos 到每个目标球的直线路径均被其他在台球(非白球、非该目标)遮挡。
+// 纯几何判定,App 层在物理结算后用停稳球位调用(规则层无球位信息)
+export function isSnookered(cuePos: Vec2, balls: Ball[], targetIds: number[]): boolean {
+  const targets = balls.filter((b) => b.inPlay && targetIds.includes(b.id))
+  if (targets.length === 0) return false
+  return targets.every((t) => {
+    const len = vDist(t.pos, cuePos)
+    if (len < 1e-6) return false // 白球贴目标球:不算被斯诺克
+    const dir = vNorm(vSub(t.pos, cuePos))
+    for (const b of balls) {
+      if (!b.inPlay || b.id === 0 || b.id === t.id) continue
+      const hit = rayBallHit(cuePos, dir, b.pos, BALL_RADIUS)
+      if (hit !== null && hit < len) return true // 路径在到达目标前被挡
+    }
+    return false
+  })
+}
+
+// 按当前台面状态取"犯规后对方应判定的合法目标":红球阶段 → 在台红球;
+// 彩球阶段 → 当前目标彩球(死锁态 target 已在袋 → 无目标,不判被斯诺克)
+export function computeSnookered(balls: Ball[], state: SnookerState): boolean {
+  const cue = balls[0]
+  if (!cue.inPlay) return false // 白球进袋:无遮挡判定(in-off 不授自由球)
+  let targets: number[]
+  if (state.redsLeft > 0) {
+    targets = balls.filter((b) => b.inPlay && b.id >= 1 && b.id <= 15).map((b) => b.id)
+  } else {
+    const t = state.colorOn ?? COLOR_SEQ[state.currentColorIdx] ?? null
+    targets = t !== null && balls.some((b) => b.inPlay && b.id === t) ? [t] : []
+  }
+  return isSnookered(cue.pos, balls, targets)
 }
 
 // 红球阶段进袋合法性(Split Pot):全红(任意颗,含红后连红简化) / 恰为 colorOn 单颗(红后彩球杆) /
@@ -120,16 +186,16 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
   const redsPotted = pocketedOthers.filter((id) => id >= 1 && id <= 15)
   const colorsPotted = pocketedOthers.filter((id) => id >= 16 && id <= 21)
   // 红球阶段判定:红球未清;或最后一颗红已清(redsLeft=0 且 15 颗红全部在 pocketed,
-  // 真实对局恒满足该不变式)——彩球杆待打且顺序未起步(idx=0)时,该彩球杆按红球阶段结算
-  // (进彩记分后复位),之后才进入彩球顺序;人工构造的测试态(pocketed 空)按彩球顺序阶段处理;
-  // freeBall 非空且 colorOn 未定(红球未清,或红刚被犯规清完的死锁过渡态 colorOn=null)时
-  // 按红球阶段结算(自由球当红球打,+1 分后复位);彩球阶段(colorOn 已定)的自由球
-  // 不落红球语义,按彩球阶段结算(当 colorOn 打,记 colorOn 分值并复位,不消耗球序)
-  const redsOffTable = state.pocketed.filter((id) => id >= 1 && id <= 15).length
+  // 真实对局恒满足该不变式)——彩球杆待打且顺序未激活(colorSeqActive=false)时,该彩球杆按
+  // 红球阶段结算(进彩记分后复位),之后才激活顺序进入彩球阶段;人工构造的测试态(pocketed 空)
+  // 按彩球顺序阶段处理;freeBall 非空且 colorOn 未定(红球未清,或红刚被犯规清完的死锁过渡态
+  // colorOn=null)时按红球阶段结算(自由球当红球打,+1 分后复位);彩球阶段(colorSeqActive 或
+  // colorOn 已定)的自由球不落红球语义,按彩球阶段结算(当 colorOn 打,记 colorOn 分值并复位,
+  // 不消耗球序)
   const inRedPhase =
     state.redsLeft > 0 ||
     (state.freeBall !== null && state.colorOn === null) ||
-    (state.redsLeft === 0 && state.colorOn === BLACK && state.currentColorIdx === 0 && redsOffTable === 15)
+    (state.redsLeft === 0 && !state.colorSeqActive && state.colorOn !== null)
 
   // 1. 犯规判定:
   //    - 白球进袋(in-off)/ 未碰球
@@ -166,22 +232,40 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
     const scores: [number, number] = [...state.scores]
     scores[opp] += penalty
     const redsLeft = state.redsLeft - redsPotted.length
+    // miss 判定(评审修订):犯规且未碰合法目标球(未碰球/碰错球)、白球未进袋、未被斯诺克
+    // (被斯诺克时未命中目标不算 miss)、台面存在可打的合法目标 → 判 miss,对方可要求重摆;
+    // 先碰合法目标(碰库不足等)或进袋组合非法(红+彩同杆)不算 miss
+    const firstLegalHit = first !== null &&
+      (inRedPhase
+        ? (state.freeBall !== null && first === state.freeBall) ||
+          (first >= 1 && first <= 15) ||
+          (state.colorOn !== null && first === state.colorOn)
+        : (state.freeBall !== null && first === state.freeBall) || first === target)
+    const missTargetAvailable =
+      (inRedPhase ? state.redsLeft > 0 || (target !== null && !state.pocketed.includes(target)) : target !== null && !state.pocketed.includes(target))
+    const miss = !cuePocketed && !(o.snookered ?? false) && missTargetAvailable && !firstLegalHit
     return {
       ...state,
       scores,
       redsLeft,
       pocketed: [...state.pocketed, ...redsPotted],
       spotPending: [...state.spotPending, ...colorsPotted],
-      // 自由球自动指定最高分彩球(黑)当红球(Task 18 接线,计划规定):
-      // 红球未清即授予;彩球阶段不授予(规则层仅实现红球语义,见模块头注释)
-      freeBall: redsLeft > 0 ? BLACK : null,
+      // 自由球授予(评审修订):犯规且白球被斯诺克(经 outcome.snookered)才授予——
+      // freeBallPending=true 待玩家经 HUD 指定(红球阶段当红球打;彩球阶段当 colorOn 打);
+      // miss 不授(重摆路径);in-off 白球离台无遮挡判定不授
+      freeBall: null,
+      freeBallPending: !miss && (o.snookered ?? false),
+      missPending: miss,
+      missFoulPlayer: miss ? me : state.missFoulPlayer,
       // 换人重置:红球未清 colorOn 归 null;彩球阶段(redsLeft=0)保持推进值
       colorOn: redsLeft > 0 ? null : state.colorOn,
       currentPlayer: opp,
       phase: cuePocketed ? 'free-ball' : 'play',
       message: cuePocketed
         ? `犯规!罚 ${penalty} 分,白球进袋,对方 D 区摆放`
-        : `犯规!罚 ${penalty} 分,对方击球`
+        : miss
+          ? `犯规!罚 ${penalty} 分,空杆(miss),对方可要求重摆`
+          : `犯规!罚 ${penalty} 分,对方击球`
     }
   }
 
@@ -190,6 +274,7 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
   let redsLeft = state.redsLeft
   let colorOnNext: number | null = state.colorOn
   let colorIdx = state.currentColorIdx
+  let colorSeqActive = state.colorSeqActive
   let spotPending = [...state.spotPending]
   let replayBlack = state.replayBlack
   let currentPlayer = opp
@@ -204,27 +289,31 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
     if (inRedPhase) {
       if (state.colorOn !== null && pocketedOthers.length === 1 && pocketedOthers[0] === state.colorOn) {
         // 红后彩球杆:进彩 +VALUE 记分后复位,回红球阶段;
-        // 最后一颗红已清(redsLeft 将达 0)→ 直接进入彩球顺序黄球(COLOR_SEQ[0])
+        // 最后一颗红已清(redsLeft 将达 0)→ 激活彩球顺序进入黄球(COLOR_SEQ[0])
         scores[me] += VALUE[state.colorOn]
         spotPending = [...spotPending, state.colorOn]
         colorOnNext = redsLeft === 0 ? COLOR_SEQ[0] : null
+        if (redsLeft === 0) colorSeqActive = true
       } else {
         // 红球杆(含自由球当红球):每颗红 1 分,红球永久离台记入 pocketed;
-        // 指定彩球进袋另记 1 分并 spotPending 复位
+        // 指定彩球进袋另记 1 分并 spotPending 复位(先复位再选目标——
+        // 复位中的彩球未回台,不可选为目标);
+        // 彩球目标默认最高分在台彩球,玩家可经 HUD 改选
         scores[me] += redsPotted.length
         redsLeft -= redsPotted.length
         pocketed = [...pocketed, ...redsPotted]
-        colorOnNext = BLACK // 2D 简化:进红后彩球目标恒为黑球
         if (state.freeBall !== null && pocketedOthers.includes(state.freeBall)) {
           scores[me] += 1
           spotPending = [...spotPending, state.freeBall]
         }
+        colorOnNext = pickColorOn(spotPending)
       }
       currentPlayer = me // 续杆(不换人)
       message = '进球,继续击球'
     } else {
       // 彩球阶段:恰为目标彩球单颗进袋(多颗/非目标已在犯规判定拦截)
       const potted = pocketedOthers[0]
+      colorSeqActive = true // 彩球阶段语义(含死锁态入口)
       if (state.freeBall !== null && potted === state.freeBall) {
         // 彩球阶段自由球:指定彩球当 colorOn 打——进袋记 colorOn 分值(非红球 1 分)并复位,
         // 目标保持 colorOn 不推进球序(自由球杆不消耗彩球顺序),进黑同样不触发终局
@@ -232,6 +321,13 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
         spotPending = [...spotPending, potted]
         currentPlayer = me
         message = '进球,继续击球'
+      } else if (potted === BLACK && state.replayBlack) {
+        // 平局黑球加赛(评审修订):打进黑球直接判胜,黑球不再 +7 分(只决胜负不计分)
+        replayBlack = false
+        phase = 'game-over'
+        winner = me
+        currentPlayer = me
+        message = `玩家${me + 1}在平局黑球加赛中获胜!`
       } else {
         scores[me] += VALUE[potted]
         pocketed = [...pocketed, potted] // 彩球阶段彩球永久离台,记入 pocketed
@@ -272,9 +368,12 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
     pocketed,
     colorOn: colorOnNext,
     freeBall: null, // free ball 仅当杆有效(一杆机会),结算后清空
+    freeBallPending: false, // 合法杆结算后资格清空(未指定而直接打红球同样消耗一杆机会)
     spotPending,
     currentColorIdx: colorIdx,
+    colorSeqActive,
     replayBlack,
+    missPending: false,
     currentPlayer,
     phase,
     winner,

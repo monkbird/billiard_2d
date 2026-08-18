@@ -25,6 +25,10 @@ describe('协议编解码', () => {
       { type: 'shot', dir: { x: 0.6, y: 0.8 }, power: 0.5 },
       { type: 'place-cue', pos: { x: 100, y: 200 } },
       { type: 'state', balls: [ball(0, 1, 2)], gameState: gs },
+      { type: 'free-ball', ballId: 21 },
+      { type: 'color-on', ballId: 20 },
+      { type: 'miss-rerack' },
+      { type: 'miss-accept' },
       { type: 'restart' },
       { type: 'leave' }
     ]
@@ -98,9 +102,9 @@ describe('协议编解码', () => {
 
   it('state 消息接受全部玩法状态(tenball/straight 含 called 字段)', () => {
     const states: UnionGameState[] = [
-      { rule: 'tenball', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], called: { ballId: 3, pocket: 1 } },
-      { rule: 'straight', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], target: 150, breakBallId: null, called: null },
-      { rule: 'snooker', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], redsLeft: 15, colorOn: null, freeBall: null, spotPending: [], currentColorIdx: 1, replayBlack: false },
+      { rule: 'tenball', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], called: { ballId: 3, pocket: 1 }, spotPending: [] },
+      { rule: 'straight', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], target: 150, breakBallId: null, called: null, spotPending: [] },
+      { rule: 'snooker', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], redsLeft: 15, colorOn: null, freeBall: null, freeBallPending: false, spotPending: [], currentColorIdx: 1, colorSeqActive: false, replayBlack: false, missPending: false, missFoulPlayer: 0 },
       { rule: 'onepocket', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], pockets: [null, null], ballsToWin: [8, 8], pocketedBy: [[], []], spotFromPocket: false, spotPending: [] }
     ]
     for (const s of states) {

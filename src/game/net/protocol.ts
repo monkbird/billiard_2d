@@ -16,6 +16,9 @@ export type PeerMsg =
   | { type: 'place-cue'; pos: Vec2 }
   | { type: 'state'; balls: Ball[]; gameState: GameState }
   | { type: 'free-ball'; ballId: number }
+  | { type: 'color-on'; ballId: number }
+  | { type: 'miss-rerack' }
+  | { type: 'miss-accept' }
   | { type: 'restart' }
   | { type: 'leave' }
 
@@ -38,7 +41,7 @@ export function encode(msg: ClientMsg | ServerMsg | PeerMsg): string {
   return JSON.stringify(msg)
 }
 
-const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'free-ball', 'restart', 'leave'])
+const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'free-ball', 'color-on', 'miss-rerack', 'miss-accept', 'restart', 'leave'])
 const CLIENT_TYPES = new Set(['create-room', 'join-room', 'relay'])
 const SERVER_TYPES = new Set(['room-created', 'room-joined', 'room-full', 'room-not-found', 'peer', 'peer-left', 'room-closed', 'pong'])
 
@@ -90,17 +93,22 @@ function isGameState(v: unknown): v is GameState {
     case 'eightball':
       return Array.isArray(g.groups) && g.groups.length === 2 && isNum(g.streak)
     case 'nineball':
-      return typeof g.onBreak === 'boolean'
+      return typeof g.onBreak === 'boolean' &&
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
     case 'tenball':
-      return g.called === null || isCall(g.called)
+      return (g.called === null || isCall(g.called)) &&
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
     case 'straight':
       return isNum(g.target) && (g.breakBallId === null || isNum(g.breakBallId)) &&
-        (g.called === null || isCall(g.called))
+        (g.called === null || isCall(g.called)) &&
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
     case 'snooker':
       return isNum(g.redsLeft) && (g.colorOn === null || isNum(g.colorOn)) &&
-        (g.freeBall === null || isNum(g.freeBall)) &&
+        (g.freeBall === null || isNum(g.freeBall)) && typeof g.freeBallPending === 'boolean' &&
         Array.isArray(g.spotPending) && g.spotPending.every(isNum) &&
-        isNum(g.currentColorIdx) && typeof g.replayBlack === 'boolean'
+        isNum(g.currentColorIdx) && typeof g.colorSeqActive === 'boolean' &&
+        typeof g.replayBlack === 'boolean' && typeof g.missPending === 'boolean' &&
+        (g.missFoulPlayer === 0 || g.missFoulPlayer === 1)
     case 'onepocket':
       return Array.isArray(g.pockets) && g.pockets.length === 2 &&
         g.pockets.every((p) => p === null || isNum(p)) &&
@@ -124,6 +132,11 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
       return isNum(m.pocketIndex) ? m as PeerMsg : null
     case 'free-ball':
       return isNum(m.ballId) ? m as PeerMsg : null
+    case 'color-on':
+      return isNum(m.ballId) ? m as PeerMsg : null
+    case 'miss-rerack':
+    case 'miss-accept':
+      return m as PeerMsg
     case 'place-cue':
       return isVec(m.pos) ? m as PeerMsg : null
     case 'state':

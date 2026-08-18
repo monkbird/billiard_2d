@@ -147,11 +147,11 @@ describe('辅助函数', () => {
 })
 
 describe('计分与连杆奖励', () => {
-  it('合法进球无分数（八球为无分玩法，胜负由打进 8 号判定）', () => {
+  it('合法进球记街机分（仅展示：胜负仍由打进 8 号判定）', () => {
     const s = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2] }))
-    expect(s.scores).toEqual([0, 0])
+    expect(s.scores).toEqual([100, 0])
     const s2 = applyShot(midState(), shot({ firstContactId: 2, pocketedIds: [2, 3] }))
-    expect(s2.scores).toEqual([0, 0])
+    expect(s2.scores).toEqual([200, 0])
   })
 
   it('连续得分杆记录连杆（streak 递增）', () => {
@@ -164,16 +164,36 @@ describe('计分与连杆奖励', () => {
     expect(s3.streak).toBe(0)
   })
 
-  it('犯规不扣分', () => {
-    const rich: GameState = { ...midState(), scores: [0, 0] }
-    expect(applyShot(rich, shot({ firstContactId: 9, pocketedIds: [] })).scores).toEqual([0, 0])
+  it('犯规扣 50 街机分(犯规者,扣到 0 为止)', () => {
+    const rich: GameState = { ...midState(), scores: [100, 0] }
+    expect(applyShot(rich, shot({ firstContactId: 9, pocketedIds: [] })).scores).toEqual([50, 0])
+    // 扣到 0 为止:0 分时犯规不再扣负
+    const zero: GameState = { ...midState(), scores: [30, 0] }
+    expect(applyShot(zero, shot({ firstContactId: 9, pocketedIds: [] })).scores).toEqual([0, 0])
   })
 
-  it('合法打进 8 号获胜', () => {
+  it('合法打进 8 号获胜:街机分 +300', () => {
     const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
     const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))
     expect(s.winner).toBe(0)
-    expect(s.scores).toEqual([0, 0])
+    expect(s.scores).toEqual([300, 0])
+  })
+
+  it('街机分(README):合法进球 +100/颗、连杆追加 +50/杆、犯规 −50、8 号 +300', () => {
+    const s0 = applyShot(midState(), shot({ firstContactId: 1, pocketedIds: [1] }))
+    expect(s0.scores).toEqual([100, 0])
+    expect(s0.currentPlayer).toBe(0) // 续杆
+    const s1 = applyShot(s0, shot({ firstContactId: 2, pocketedIds: [2] }))
+    expect(s1.scores).toEqual([250, 0]) // 100 + (100+50 连杆)
+    // 犯规 -50 换人
+    const foul = applyShot(s1, shot({ firstContactId: 9, pocketedIds: [], railAfterContact: false }))
+    expect(foul.scores).toEqual([200, 0])
+    expect(foul.currentPlayer).toBe(1)
+    // 8 号获胜 +300(玩家 1 清完己方 stripe 球)
+    const cleared = { ...foul, currentPlayer: 1 as const, pocketed: [9, 10, 11, 12, 13, 14, 15], groups: ['solid', 'stripe'] as [BallGroup, BallGroup] }
+    const win = applyShot(cleared, shot({ firstContactId: 8, pocketedIds: [8] }))
+    expect(win.winner).toBe(1)
+    expect(win.scores).toEqual([200, 300])
   })
 })
 

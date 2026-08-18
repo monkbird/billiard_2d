@@ -13,17 +13,17 @@ const base = {
 }
 
 describe('formatScore(比分按 rule 分发,无分玩法契约保护)', () => {
-  it('八球/九球/十球为无分玩法,不显示比分', () => {
-    const eight: GameState = { ...base, rule: 'eightball', groups: [null, null], scores: [0, 0], streak: 0 }
-    expect(formatScore(eight)).toBe('')
-    const nine: GameState = { ...base, rule: 'nineball', scores: [0, 0], onBreak: false }
-    expect(formatScore(nine)).toBe('')
-    const ten: GameState = { ...base, rule: 'tenball', scores: [0, 0], called: null }
-    expect(formatScore(ten)).toBe('')
+  it('八球显示街机分、九球/十球显示进 n 号累计(Rack 胜负制,仅展示)', () => {
+    const eight: GameState = { ...base, rule: 'eightball', groups: [null, null], scores: [1250, 300], streak: 2 }
+    expect(formatScore(eight)).toBe('1250 : 300')
+    const nine: GameState = { ...base, rule: 'nineball', scores: [12, 3], onBreak: false, spotPending: [] }
+    expect(formatScore(nine)).toBe('12 : 3')
+    const ten: GameState = { ...base, rule: 'tenball', scores: [10, 0], called: null, spotPending: [] }
+    expect(formatScore(ten)).toBe('10 : 0')
   })
 
   it('14.1 显示进度分(当前分 / 150 目标)', () => {
-    const g: GameState = { ...base, rule: 'straight', scores: [12, 8], target: 150, breakBallId: null, called: null }
+    const g: GameState = { ...base, rule: 'straight', scores: [12, 8], target: 150, breakBallId: null, called: null, spotPending: [] }
     expect(formatScore(g)).toBe('12 / 150')
   })
 
@@ -38,7 +38,8 @@ describe('formatScore(比分按 rule 分发,无分玩法契约保护)', () => {
   it('斯诺克显示真实比分(罚分制,如 57 : 45)', () => {
     const g: GameState = {
       ...base, rule: 'snooker', scores: [57, 45], redsLeft: 0, colorOn: 21,
-      freeBall: null, spotPending: [], currentColorIdx: 5, replayBlack: false
+      freeBall: null, freeBallPending: false, spotPending: [], currentColorIdx: 5,
+      colorSeqActive: true, replayBlack: false, missPending: false, missFoulPlayer: 0
     }
     expect(formatScore(g)).toBe('57 : 45')
   })

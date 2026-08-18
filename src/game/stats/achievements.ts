@@ -147,7 +147,9 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
   unlock('break-hattrick', record.breakPottedCount >= 3)
   unlock('bank-eight', record.winner === 0 && record.eightViaRail)
   unlock('side-eight', record.winner === 0 && (record.eightPocketIdx === 4 || record.eightPocketIdx === 5))
-  unlock('shutout', record.winner !== null && record.pocketedCounts[1 - record.winner] === 0)
+  // 零封:仅八球可判——pocketedCounts 按花色归属统计只在八球局有效,
+  // 非八球局恒为 [0,0](无归属概念),不限玩法会任何胜利都误解锁
+  unlock('shutout', record.rule === 'eightball' && record.winner !== null && record.pocketedCounts[1 - record.winner] === 0)
   unlock('quad-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 4)
   unlock('quint-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 5)
   unlock('streak-5', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 5)

@@ -26,16 +26,18 @@ const SN_COLOR_SEQ = [16, 17, 18, 19, 20, 21] as const
 const SN_COLOR_LABEL: Record<number, string> = { 16: '黄', 17: '绿', 18: '棕', 19: '蓝', 20: '粉', 21: '黑' }
 const SN_COLOR_HEX: Record<number, string> = { 16: '#f5cd1e', 17: '#1e9e3a', 18: '#8b5a2b', 19: '#1e5fe0', 20: '#f078b8', 21: '#1a1a1a' }
 
-// 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球/九球/十球为无分玩法
-// （Rack 胜负制，胜负由打进 8/9/10 号判定，无比分可展示）；14.1 显示进度（当前分 / 150 目标）；
+// 比分显示按玩法分发（评审修正：八球 scores 契约保护）——八球/九球/十球为 Rack 胜负制
+// （胜负由打进 8/9/10 号判定）,分数仅作展示:八球街机分(合法进球 +100、犯规 −50 等),
+// 九/十球进 n 号 +n 累计;14.1 显示进度（当前分 / 150 目标）;
 // 一袋球显示进度（当前分 / 8，允许负分）；斯诺克显示真实比分（罚分制）
 export function formatScore(gameState: GameState): string {
   const [a, b] = gameState.scores
   switch (gameState.rule) {
     case 'eightball':
+      return `${a} : ${b}` // 八球街机分(仅展示,Rack 胜负制)
     case 'nineball':
     case 'tenball':
-      return '' // 无分玩法：胜负由打进目标球判定，不显示比分
+      return `${a} : ${b}` // 九/十球进 n 号 +n 累计(仅展示,Rack 胜负制)
     case 'straight':
       return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
     case 'onepocket':
@@ -47,13 +49,16 @@ export function formatScore(gameState: GameState): string {
   }
 }
 
-export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onSetFreeBall, onlineStatus, isHost }: {
+export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onSetFreeBall, onSetColorOn, onMissAccept, onMissRerack, onlineStatus, isHost }: {
   gameState: GameState
   settings: Settings
   onRestart: () => void
   onMenu: () => void
   onStats: () => void
-  onSetFreeBall?: (id: number) => void  // 斯诺克自由球改选（HUD 色块按钮 → App 写 gameState.freeBall）
+  onSetFreeBall?: (id: number) => void  // 斯诺克自由球指定（犯规被斯诺克后待指定,色块按钮 → App 写 freeBall 并清 pending）
+  onSetColorOn?: (id: number) => void  // 斯诺克红后彩球目标改选（进红后默认最高分,色块按钮 → App 写 colorOn）
+  onMissAccept?: () => void  // 斯诺克 miss 原位继续（受害者选择）
+  onMissRerack?: () => void  // 斯诺克 miss 重摆重打（受害者选择,犯规者重新击球）
   onlineStatus?: { status: NetStatus; roomCode: string; peerLeft: boolean }
   isHost?: boolean
 }) {
@@ -111,15 +116,15 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
               <i key={k} className={`ball-dot ${group === 'stripe' ? 'stripe' : ''}`} />
             ))}
         </span>
-        {/* 无分玩法（八球/九球/十球）显示剩余球数（八球按己方花色、九/十球按台面）；
+        {/* 八球/九球/十球为 Rack 胜负制,显示剩余球数 + 展示分(八球街机分/九十球进 n 号累计);
             14.1 显示进度（当前分 / 150）；一袋球显示进度（当前分 / 8）；斯诺克显示真实比分。
             剩余球数为中文+数字混排，走正文字体（展示字体数字基线偏低会错位） */}
         <span className={`player-score${gameState.rule === 'eightball' || gameState.rule === 'nineball' || gameState.rule === 'tenball' ? ' count' : ''}`}>
           {gameState.rule === 'straight' ? `${gameState.scores[i]} / ${gameState.target}`
             : gameState.rule === 'onepocket' ? `${gameState.scores[i]} / ${gameState.ballsToWin[i]}`
             : gameState.rule === 'snooker' ? gameState.scores[i]
-            : gameState.rule === 'eightball' ? `余 ${countRemaining(gameState, i)}`
-            : `余 ${gameState.rule === 'nineball' ? 9 : 10 - gameState.pocketed.length}`}
+            : gameState.rule === 'eightball' ? `余 ${countRemaining(gameState, i)} · ${gameState.scores[i]}分`
+            : `余 ${gameState.rule === 'nineball' ? 9 : 10 - gameState.pocketed.length} · ${gameState.scores[i]}分`}
         </span>
       </div>
     )
@@ -159,17 +164,17 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
           </div>
         </div>
       )}
-      {/* 斯诺克信息条：红球剩余 + 目标色；自由球选择器（犯规结算自动指定最高分彩球，玩家可改选） */}
+      {/* 斯诺克信息条：红球剩余 + 目标色 + 自由球选择器 + 红后彩球目标改选 + miss 处置 */}
       {snooker && (
         <div className="snooker-info" aria-label="斯诺克信息">
           <span>红球剩余 {snooker.redsLeft}</span>
           <span className="sn-target">目标:{snookerTargetLabel}</span>
-          {snooker.freeBall !== null && (
+          {/* 自由球指定：犯规被斯诺克后 freeBallPending 待指定，或已指定可改选；
+              只显示可指定彩球（不在 pocketed 且不在待复位 spotPending） */}
+          {(snooker.freeBallPending || snooker.freeBall !== null) && (
             <span className="free-ball-picker" aria-label="自由球选择">
               自由球:
-              {/* 只显示在台彩球：pocketed 含已永久离台的彩球（彩球阶段清完的球不可再指定）；
-                  红球阶段彩球进袋即复位不入 pocketed → 6 色全部可指定 */}
-              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id)).map((id) => (
+              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id) && !snooker.spotPending.includes(id)).map((id) => (
                 <button
                   key={id}
                   type="button"
@@ -182,11 +187,38 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
               ))}
             </span>
           )}
+          {/* 红后彩球目标改选：红球阶段 colorOn 非空（进红后/自由球当红球后）→ 默认最高分，可改选 */}
+          {snooker.redsLeft > 0 && snooker.colorOn !== null && (
+            <span className="free-ball-picker" aria-label="彩球目标选择">
+              彩球:
+              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id) && !snooker.spotPending.includes(id)).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`free-ball-btn ${snooker.colorOn === id ? 'active' : ''}`}
+                  style={{ background: SN_COLOR_HEX[id] }}
+                  onClick={() => onSetColorOn?.(id)}
+                  aria-label={`选${SN_COLOR_LABEL[id]}球为目标`}
+                  title={`选${SN_COLOR_LABEL[id]}球为目标`}
+                />
+              ))}
+            </span>
+          )}
+          {/* miss 处置：对方犯规判 miss 后由受害者选择原位继续或重摆重打 */}
+          {snooker.missPending && (
+            <span className="miss-picker" aria-label="miss 处置">
+              犯规(miss):
+              <button type="button" className="miss-btn" onClick={onMissAccept}>原位继续</button>
+              <button type="button" className="miss-btn" onClick={onMissRerack}>重摆重打</button>
+            </span>
+          )}
         </div>
       )}
       <div className="message">
         {needCall
-          ? '请先点击袋口声明目标袋'
+          ? gameState.rule === 'straight'
+            ? '请先点击目标球，再点击袋口声明'
+            : '请先点击袋口声明目标袋'
           : onlineStatus && gameState.currentPlayer === (isHost ? 1 : 0) && gameState.phase !== 'game-over'
             ? '等待对方击球…'
             : gameState.message}
