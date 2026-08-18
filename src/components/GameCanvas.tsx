@@ -435,8 +435,14 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   //   避免陈旧声明被下一次 fire 携带——续杆需重新声明）
   const hoverPocketRef = useRef<number | null>(null)
   const localCallRef = useRef<{ ballId: number; pocket: number } | null>(null)
-  // 袋口点击后消费本次 mouseup：drag 模式下 onUp 会无条件 fire()，声明点击不能误击球
+  // 14.1 声明的目标球（本端 UI 状态）：无顺序制可点任意在台球作声明目标；
+  // 点击球选中 → 点击袋口组合成 call。十球顺序制不用（声明球恒为最小号）
+  const selectedBallRef = useRef<number | null>(null)
+  // 袋口点击后消费本次 mouseup/click：drag 模式 onUp 会无条件 fire()，声明点击不能误击球；
+  // point 模式 click 也会 fire()，同样要消费（onUp 与 onClick 按模式各自消费，互不冲突）
   const pocketClickPendingRef = useRef(false)
+  // 选球点击后消费本次 mouseup/click：点球选目标是声明操作，不能触发击球（同 pocket 机制）
+  const ballClickPendingRef = useRef(false)
   // 摆放失败提示（自由球摆进非法位置时短暂显示）。
   // 文本经 noticeRef 供 loop 读取，state 仅用于触发重渲染（主 effect 依赖不含它，不重建监听器）
   const [, setNotice] = useState<string | null>(null)
@@ -453,11 +459,15 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     cueConstraintRef.current = cueConstraint
     ruleRef.current = rule
     gameStateRef.current = gameState
-    // 声明同步：App 结算/重开后清空 called 时，本地声明引用同步清空（续杆需重新声明）
+    // 声明同步：App 结算/重开后清空 called 时，本地声明引用同步清空（续杆需重新声明）。
+    // selectedBallRef 只在 called 被清空（结算/换人后）时跟随清空——不能每次 render 都清，
+    // 否则 14.1 选球后任何一次重渲染都会丢掉已选球
     if (gameState.rule === 'tenball' || gameState.rule === 'straight') {
+      if (localCallRef.current !== null && gameState.called === null) selectedBallRef.current = null
       localCallRef.current = gameState.called
     } else {
       localCallRef.current = null
+      selectedBallRef.current = null
     }
   })
 
@@ -501,12 +511,35 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     return null
   }
 
-  // 袋口点击声明/改选/取消：声明球恒为合法目标——十球为顺序制最小在台球、14.1 无顺序制
-  // 取最小在台球（禁声明非合法球：蒙进 10 号可"提前消球"且不判胜，对局死锁）。点击同袋取消，点其他袋改。
+  // 点击球命中检测（14.1 声明目标球）：返回被点击的在台球 id（不含白球），未命中返回 null。
+  // 命中阈值 = 球半径 + 6px 容差，方便点击
+  const ballIndexAt = (p: { x: number; y: number }): number | null => {
+    for (const b of sim.balls) {
+      if (!b.inPlay || b.id === 0) continue
+      if (vDist(p, b.pos) < b.radius + 6) return b.id
+    }
+    return null
+  }
+
+  // 袋口点击声明/改选/取消：
+  // - 十球：顺序制声明球恒为最小在台球（禁声明非合法球：蒙进 10 号可"提前消球"且不判胜，对局死锁）
+  // - 14.1：无顺序制，声明球 = 用户点击选中的目标球；未选球时点袋口不声明，提示先选球
+  // 点击同袋取消，点其他袋改。
   const declarePocket = (pocketIndex: number) => {
     const g = gameStateRef.current
-    if (g.rule !== 'tenball' && g.rule !== 'straight') return
-    const target = (g.rule === 'tenball' ? RULES.tenball.legalTargets(g)[0] : RULES.straight.legalTargets(g)[0]) ?? null
+    if (g.rule === 'straight' && g.phase === 'play') {
+      const sel = selectedBallRef.current
+      if (sel === null || !RULES.straight.legalTargets(g).includes(sel)) {
+        showNotice('请先点击目标球，再点击袋口声明')
+        return
+      }
+      const next = localCallRef.current?.pocket === pocketIndex ? null : { ballId: sel, pocket: pocketIndex }
+      localCallRef.current = next
+      onCallShot?.(next)
+      return
+    }
+    if (g.rule !== 'tenball') return
+    const target = RULES.tenball.legalTargets(g)[0] ?? null
     if (target === null) return // 无合法目标（防御分支：对局应已结束）
     const next = localCallRef.current?.pocket === pocketIndex ? null : { ballId: target, pocket: pocketIndex }
     localCallRef.current = next
@@ -544,6 +577,13 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     // 选袋阶段禁击球：inputEnabled 在 pick-pocket 为 true（允许点袋口），
     // 出杆必须在此拦截（drag 模式 mouseup / point 模式 click 都会走 fire）
     if (gameStateRef.current.phase === 'pick-pocket') return
+    // 叫球叫袋守卫（十球/14.1）：play 阶段未声明目标球+袋口禁击球（声明前的输入已放行，
+    // 未声明出杆在这里拒绝；HUD 提示"请先声明"。break/自由球阶段免声明——开球非叫球）
+    const gNow = gameStateRef.current
+    if ((gNow.rule === 'tenball' || gNow.rule === 'straight') && gNow.phase === 'play' && localCallRef.current === null) {
+      showNotice(gNow.rule === 'straight' ? '请先点击目标球，再点击袋口声明' : '请先点击袋口声明目标袋')
+      return
+    }
     if (aim.power <= 0.1) {
       // 力度不足被拒：清掉残留瞄准，避免幽灵预瞄线与下一次误击球
       aimRef.current = null
@@ -601,6 +641,17 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       if (e.button !== 0) return
       if (sim.shotActive) return
       const p = toGame(e)
+      // 14.1 声明目标球：play 阶段点击任意在台球 → 选中为声明目标（点击同球取消）。
+      // 挂在 enabled 门控下（App 已放行未声明时的输入）：AI 回合 enabled=false 天然挡住，
+      // 未声明时 enabled=true 可点球选目标；"未声明禁击球"由 fire 拦截
+      if (gameStateRef.current.rule === 'straight' && gameStateRef.current.phase === 'play' && enabledRef.current) {
+        const ballId = ballIndexAt(p)
+        if (ballId !== null) {
+          selectedBallRef.current = selectedBallRef.current === ballId ? null : ballId
+          ballClickPendingRef.current = true
+          return
+        }
+      }
       // 袋口声明优先于瞄准/摆放：未声明时 enabled 为 false（输入守卫），袋口点击必须在守卫前放行；
       // 声明后拖拽瞄准中改选/取消袋口同样走此分支（mouseup 由 pocketClickPendingRef 消费，不误击球）
       const pocketIdx = pocketIndexAt(p)
@@ -672,9 +723,11 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     const onUp = (e: MouseEvent) => {
       // 仅左键结束瞄准/摆放（mouseup 的 button 是本次按下的键）
       if (e.button !== 0) return
-      // 本次按下是袋口声明：mouseup 不再触发 fire（声明后拖拽瞄准中改袋不能误出杆）
-      if (pocketClickPendingRef.current) {
+      // drag 模式：本次按下是袋口声明或选球 → mouseup 不再触发 fire（声明/选球后不能误出杆）。
+      // point 模式不在这里消费——其击球走 onClick，由 onClick 消费同样标记
+      if (controlMode === 'drag' && (pocketClickPendingRef.current || ballClickPendingRef.current)) {
         pocketClickPendingRef.current = false
+        ballClickPendingRef.current = false
         return
       }
       if (placingRef.current) {
@@ -696,6 +749,12 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     }
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0) return
+      // point 模式：本次按下是袋口声明或选球 → click 不再触发 fire（同 drag 模式 onUp 语义）
+      if (controlMode === 'point' && (pocketClickPendingRef.current || ballClickPendingRef.current)) {
+        pocketClickPendingRef.current = false
+        ballClickPendingRef.current = false
+        return
+      }
       if (controlMode === 'point') fire()
     }
     const onWheel = (e: WheelEvent) => {
@@ -861,6 +920,21 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       }
       for (const b of sim.balls) {
         if (b.inPlay) drawBall(ctx, b, sim.table, ruleRef.current, dprRef.current)
+      }
+      // 14.1 声明的目标球高亮（点击选中的球，绿圈标记）：选球后还需点袋口完成声明
+      if (gameStateRef.current.rule === 'straight' && gameStateRef.current.phase === 'play') {
+        const sel = selectedBallRef.current
+        if (sel !== null) {
+          const b = sim.balls[sel]
+          if (b && b.inPlay) {
+            ctx.strokeStyle = 'rgba(130, 225, 170, 0.95)'
+            ctx.lineWidth = 3
+            ctx.beginPath()
+            ctx.arc(MARGIN + b.pos.x, MARGIN + b.pos.y, b.radius + 5, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.lineWidth = 2
+          }
+        }
       }
       // 摆放失败提示条（顶部居中，2.5s 自动消失）
       if (noticeRef.current) {
