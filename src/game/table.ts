@@ -148,21 +148,21 @@ function makeBalls(cuePos: Vec2, ids: number[], positions: Vec2[]): Ball[] {
 export function rackBalls(table: TableGeom, rule: Rule): Ball[] {
   switch (rule) {
     case 'eightball': {
-      // 球堆在右侧：从 footSpot 向左逐行延伸（1 号顶点朝左对开球端），行内沿 y 展开
+      // 球堆在右侧：从 footSpot 向右逐行延伸（1 号顶点在 footSpot、朝开球端），行内沿 y 展开
       const ids = RACK_ORDER.flat()
-      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, ids.length, -1))
+      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, ids.length, 1))
     }
     case 'nineball': {
       const ids = NINEBALL_ORDER.flat()
       return makeBalls(
         table.headSpot,
         ids,
-        rackPositions(table.footSpot.x, table.footSpot.y, NINEBALL_ORDER.map((r) => r.length), -1)
+        rackPositions(table.footSpot.x, table.footSpot.y, NINEBALL_ORDER.map((r) => r.length), 1)
       )
     }
     case 'tenball': {
       const ids = TENBALL_ORDER.flat()
-      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, ids.length, -1))
+      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, ids.length, 1))
     }
     case 'snooker': {
       // 红球 1-15 三角堆 + 彩球 16-21 定点位；白球 D 区初始位
@@ -178,7 +178,7 @@ export function rackBalls(table: TableGeom, rule: Rule): Ball[] {
     case 'onepocket': {
       // 标准 15 球三角（无 8 号居中要求，按号序逐排 1-15），白球在开球线后（headSpot）
       const ids = Array.from({ length: 15 }, (_, i) => i + 1)
-      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, 15, -1))
+      return makeBalls(table.headSpot, ids, triangle(table.footSpot.x, table.footSpot.y, 15, 1))
     }
   }
 }

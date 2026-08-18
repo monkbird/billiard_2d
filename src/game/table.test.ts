@@ -46,8 +46,8 @@ describe('rackBalls', () => {
     expect(one.pos.y).toBeCloseTo(table.footSpot.y, 6)
     const eight = balls.find((b) => b.id === 8)!
     const dy = (BALL_RADIUS * 2 + 0.2) * Math.sin(Math.PI / 3)
-    // 球堆向左延伸：8 号在第三排、y 居中
-    expect(eight.pos.x).toBeCloseTo(table.footSpot.x - 2 * dy, 6)
+    // 球堆向右延伸（向顶库）：8 号在第三排、y 居中
+    expect(eight.pos.x).toBeCloseTo(table.footSpot.x + 2 * dy, 6)
     expect(eight.pos.y).toBeCloseTo(table.footSpot.y, 6)
   })
 
@@ -104,7 +104,7 @@ describe('rackBalls per-rule', () => {
     const apex = balls.find((b) => b.id === 1)!
     // 菱形中心 = 第 3 排中点,9 号应在球堆中部
     expect(nine.pos.y).toBeCloseTo(T.footSpot.y, 1)
-    expect(nine.pos.x).toBeLessThan(apex.pos.x) // 9 号在顶点(1号)顶库侧
+    expect(nine.pos.x).toBeGreaterThan(apex.pos.x) // 9 号在顶点(1号)顶库侧
   })
 
   it('10球:三角 1-10,白球首位,10 号中心', () => {
@@ -112,7 +112,7 @@ describe('rackBalls per-rule', () => {
     expect(balls).toHaveLength(11)
     expect(balls[0].id).toBe(0)
     const ten = balls.find((b) => b.id === 10)!
-    expect(ten.pos.x).toBeLessThan(balls.find((b) => b.id === 1)!.pos.x)
+    expect(ten.pos.x).toBeGreaterThan(balls.find((b) => b.id === 1)!.pos.x)
   })
 
   it('斯诺克:22 颗(白+15红+6彩),红三角 15 球,彩球 6 点位互不重叠', () => {
@@ -145,28 +145,29 @@ describe('rackBalls per-rule', () => {
     expect(balls.find((b) => b.id === 8)!.pos.y).toBeCloseTo(T.footSpot.y, 1)
   })
 
-  // Task 2 评审确认点:八球摆法与重构前 table.ts 输出深等(位置/顺序/球号)
-  it('八球:与原实现摆法逐球一致(位置/顺序/球号)', () => {
+  // Task 2 评审确认点:八球摆法与重构前 table.ts 输出深等(位置/顺序/球号)。
+  // 2026-08-18 修正:球堆方向镜像翻转(原实现向开球端延伸,开球先撞球堆尾部;
+  // 现向顶库端延伸,1 号顶点朝开球端,与斯诺克红堆同构)
+  it('八球:与原实现摆法逐球一致(位置/顺序/球号,方向修正)', () => {
     const balls = rackBalls(T, 'eightball')
-    // 重构前原实现(公式同):spacing=2R+0.2,dy=spacing*sin60°,
-    // 第 i 排 x = footSpot.x - i*dy,行内 y = footSpot.y - (i*spacing)/2 + j*spacing
+    // 方向修正后:第 i 排 x = footSpot.x + i*dy,行内 y = footSpot.y - (i*spacing)/2 + j*spacing
     const expected: Array<[number, number, number]> = [
       [0, 225, 225],
       [1, 675, 225],
-      [2, 652.310134, 211.9],
-      [3, 652.310134, 238.1],
-      [4, 629.620269, 198.8],
-      [8, 629.620269, 225],
-      [5, 629.620269, 251.2],
-      [6, 606.930403, 185.7],
-      [15, 606.930403, 211.9],
-      [9, 606.930403, 238.1],
-      [10, 606.930403, 264.3],
-      [11, 584.240538, 172.6],
-      [12, 584.240538, 198.8],
-      [13, 584.240538, 225],
-      [14, 584.240538, 251.2],
-      [7, 584.240538, 277.4]
+      [2, 697.689866, 211.9],
+      [3, 697.689866, 238.1],
+      [4, 720.379731, 198.8],
+      [8, 720.379731, 225],
+      [5, 720.379731, 251.2],
+      [6, 743.069597, 185.7],
+      [15, 743.069597, 211.9],
+      [9, 743.069597, 238.1],
+      [10, 743.069597, 264.3],
+      [11, 765.759462, 172.6],
+      [12, 765.759462, 198.8],
+      [13, 765.759462, 225],
+      [14, 765.759462, 251.2],
+      [7, 765.759462, 277.4]
     ]
     expect(balls.map((b) => b.id)).toEqual(expected.map((e) => e[0]))
     balls.forEach((b, i) => {

@@ -210,9 +210,11 @@ export function nextShotBonus(
   return nextCands.length > 0 ? nextCands[0].score : -10
 }
 
-// 引擎级候选验证：真实跑物理到静止，确认目标球进袋且白球不掉袋。
+// 引擎级候选验证：真实跑物理到静止，确认目标球进袋、白球不掉袋、且首碰必须是目标球。
 // ghost 几何模型与引擎子步离散碰撞存在固有偏差（切角误差 × 长行程被放大，
-// 翻袋最明显——几何可行的线路实际可能打不进），职业级 AI 只采纳验证通过的线路
+// 翻袋最明显——几何可行的线路实际可能打不进），职业级 AI 只采纳验证通过的线路。
+// 首碰校验（2026-08-18）：贴线球（垂距恰在 2R 接触阈值附近）会被几何判定放过、
+// 被离散物理先碰到——顺序制玩法（九/十球）下该杆必犯规，验证必须覆盖
 export function simulatePotShot(cand: PotCandidate, _cuePos: Vec2, balls: Ball[], table: TableGeom): boolean {
   const sim = createSimulation(balls, table)
   shoot(sim, cand.aimDir, cand.power)
@@ -220,14 +222,17 @@ export function simulatePotShot(cand: PotCandidate, _cuePos: Vec2, balls: Ball[]
   const target = sim.balls.find((b) => b.id === cand.ballId)
   if (!target || target.inPlay) return false
   if (!sim.balls[0].inPlay) return false // 白球摔袋（犯规）
+  if (sim.firstContactId !== cand.ballId) return false // 首碰非目标球（顺序制犯规）
   return true
 }
 
 // 开球：白球在 headSpot，方向指向球堆前缘（footSpot）略偏 y 制造炸散角，接近全力。
 // 开球不是"进袋决策"——目标是炸散球堆 + 有球碰库（不犯规）
+// 偏差钳制在 ±0.02rad（450px 行程偏移 ±9px < 球半径 13）：旧值 ±0.08 偏移 ±36px，
+// 开球常擦空顶点球直接撞库/撞球堆尾部——九球按顺序制必须首碰 1 号顶点，偏大即开球犯规
 export function chooseBreakShot(table: TableGeom, random: () => number = Math.random): AIShot {
   const base = vNorm(vSub(table.footSpot, table.headSpot))
-  const dir = vNorm(vAdd(base, { x: 0, y: (random() * 2 - 1) * 0.08 }))
+  const dir = vNorm(vAdd(base, { x: 0, y: (random() * 2 - 1) * 0.02 }))
   return { dir, power: 0.95 }
 }
 
@@ -236,6 +241,7 @@ export interface SafetyShot {
   power: number
   cueStop: Vec2 // 预测白球停点（评分依据）
   score: number
+  ballId: number // 出杆线预期首碰球（chooseAIShot 最终线路校验用）
 }
 
 // 防守球：无进袋线路时枚举"目标球送碰库"线路（目标球 → 各库壁段最近点方向，ghost 法）。
@@ -296,7 +302,7 @@ export function findSafetyShots(
         const oppCands = findPotCandidates(cueStop, balls, table, oppTargets)
         if (oppCands.length > 0) score -= 12
       }
-      if (!best || score > best.score) best = { aimDir, power, cueStop, score }
+      if (!best || score > best.score) best = { aimDir, power, cueStop, score, ballId: t.id }
     }
   }
   return best
@@ -349,7 +355,7 @@ export function findOnePocketPush(
       ballId: t.id, pocket: myPocket, aimDir, power, potAngle: cutAngle, viaRail: false, bankCount: 0, score: 0, potDir: pushDir
     }
     const cueStop = predictCueStop(cuePos, balls, table, pseudo)
-    return { aimDir, power, cueStop, score: -vDist(t.pos, myPocket.pos) }
+    return { aimDir, power, cueStop, score: -vDist(t.pos, myPocket.pos), ballId: t.id }
   }
   return null
 }
@@ -390,6 +396,9 @@ export function chooseAIShot(
 
   let chosen: { dir: Vec2; power: number } | null = null
   let call: AIShot['call'] = undefined
+  // 出杆预期首碰球（最终线路合法性校验用）：仅对"进袋候选/直推目标球"跟踪——
+  // 一袋球推进与防守球的合法目标覆盖全台球（任何首碰都合法），无需校验
+  let chosenBallId: number | null = null
 
   const candidates = findPotCandidates(cuePos, balls, table, targets, maxBanks, pocketFilter)
   if (candidates.length > 0) {
@@ -417,6 +426,7 @@ export function chooseAIShot(
         ? viable[Math.min(viable.length - 1, Math.floor(random() * viable.length))]
         : viable[0]
       chosen = { dir: pick.aimDir, power: pick.power }
+      chosenBallId = pick.ballId
       // AI 叫袋（十球/14.1）：call 从进袋候选的最佳袋口得出；App 在 AI 回合 shoot 前
       // 写 currentShotCallRef——否则十球/14.1 AI 恒命中 called===null 防御分支无法续杆/获胜
       if (rule === 'tenball' || rule === 'straight') {
@@ -442,6 +452,7 @@ export function chooseAIShot(
     }
     if (safety) {
       chosen = { dir: safety.aimDir, power: safety.power }
+      chosenBallId = safety.ballId
     } else {
       const targetBalls = targets
         .map((id) => balls.find((b) => b.id === id))
@@ -459,16 +470,97 @@ export function chooseAIShot(
         const aimDist = vDist(pick.pos, cuePos)
         const vObj = distToRail(pick.pos, aimDir, table) * FRICTION_K + MIN_STOP_SPEED + 60 // 60 为碰库余量
         chosen = { dir: aimDir, power: Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimDist) / MAX_SHOT_SPEED, 0.25), 0.9) }
+        chosenBallId = pick.id
       }
     }
   }
 
+  // 最终线路首碰校验（2026-08-18）：随机角度误差施加后，真实引擎跑最终杆——
+  // 首碰非目标球即"打错球"犯规杆（顺序制玩法必犯规），降级为直推最近未被挡的
+  // 目标球（球心在线上，首碰必为目标）。覆盖进袋候选/安全球/直推三条出杆路径。
+  // 旧实现用射线近似校验，贴线球（垂距恰在 2R 阈值）处几何与离散物理不一致漏判
   const err = DIFF_ERR[difficulty]
   const angErr = (random() * 2 - 1) * err.angle * DEG
   const pErr = (random() * 2 - 1) * err.power
+  let finalDir = vRotate(vNorm(chosen.dir), angErr)
+  let finalPower = Math.min(Math.max(chosen.power * (1 + pErr), 0.08), 1)
+  if (chosenBallId !== null) {
+    const sim = createSimulation(balls, table)
+    shoot(sim, finalDir, finalPower)
+    for (let i = 0; i < 20000 && !isSettled(sim); i++) stepSimulation(sim, 1 / 60)
+    if (sim.firstContactId !== chosenBallId) {
+      // 降级（2026-08-18）：原线路会"打错球"（九/十球顺序制必犯规）。
+      // 顺序搜索合法杆：① 直推目标球（中心线，引擎验证首碰）→ ② 一库 kick
+      // （mirrorPoint 镜像目标球，先碰库反弹再碰目标——真实台球打贴死球的唯一合法手段）
+      // → ③ 兜底直推（贴死局面的最后手段，可能犯规但至少有进展意图）。
+      // 该杆不是进袋尝试：清掉原候选的十球/14.1 叫袋声明（残留声明会被判未按声明犯规）
+      call = undefined
+      const pool = targets
+        .map((id) => balls.find((b) => b.id === id))
+        .filter((b): b is Ball => !!b && b.inPlay)
+      const sorted = [...pool].sort((a, b) => vDist(a.pos, cuePos) - vDist(b.pos, cuePos))
+      let degraded = false
+      for (const t of sorted) {
+        if (isPathBlocked(cuePos, vNorm(vSub(t.pos, cuePos)), vDist(t.pos, cuePos), [0, t.id], balls, table.ballRadius)) continue
+        const aimDir = vNorm(vSub(t.pos, cuePos))
+        const aimDist = vDist(t.pos, cuePos)
+        const vObj = distToRail(t.pos, aimDir, table) * FRICTION_K + MIN_STOP_SPEED + 60
+        const power = Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimDist) / MAX_SHOT_SPEED, 0.25), 0.9)
+        const vs = createSimulation(balls, table)
+        shoot(vs, aimDir, power)
+        for (let i = 0; i < 20000 && !isSettled(vs); i++) stepSimulation(vs, 1 / 60)
+        if (vs.firstContactId === t.id) {
+          finalDir = aimDir
+          finalPower = power
+          degraded = true
+          break
+        }
+      }
+      if (!degraded) {
+        // ② 一库/两库 kick：镜像点瞄准（与翻袋同源几何），引擎验证首碰目标球
+        for (const t of sorted) {
+          for (const rail1 of table.rails) {
+            const kicks: Array<{ dir: Vec2; len: number }> = []
+            const m1 = mirrorPoint(t.pos, rail1)
+            kicks.push({ dir: vNorm(vSub(m1, cuePos)), len: vDist(m1, cuePos) })
+            for (const rail2 of table.rails) {
+              if (rail2 === rail1) continue
+              const m2 = mirrorPoint(mirrorPoint(t.pos, rail2), rail1)
+              kicks.push({ dir: vNorm(vSub(m2, cuePos)), len: vDist(m2, cuePos) })
+            }
+            for (const k of kicks) {
+              if (isPathBlocked(cuePos, k.dir, k.len, [0, t.id], balls, table.ballRadius)) continue
+              const vObj = k.len * FRICTION_K + MIN_STOP_SPEED + 120 // 碰库损耗 + 反弹行程余量
+              const power = Math.min(Math.max((vObj / TRANSFER + FRICTION_K * k.len) / MAX_SHOT_SPEED, 0.3), 0.95)
+              const vs = createSimulation(balls, table)
+              shoot(vs, k.dir, power)
+              for (let i = 0; i < 20000 && !isSettled(vs); i++) stepSimulation(vs, 1 / 60)
+              if (vs.firstContactId === t.id) {
+                finalDir = k.dir
+                finalPower = power
+                degraded = true
+                break
+              }
+            }
+            if (degraded) break
+          }
+          if (degraded) break
+        }
+      }
+      if (!degraded && sorted[0]) {
+        // ③ 兜底：直推最近目标球（引擎验证已失败，接受可能犯规）
+        const aimDir = vNorm(vSub(sorted[0].pos, cuePos))
+        const aimDist = vDist(sorted[0].pos, cuePos)
+        const vObj = distToRail(sorted[0].pos, aimDir, table) * FRICTION_K + MIN_STOP_SPEED + 60
+        finalDir = aimDir
+        finalPower = Math.min(Math.max((vObj / TRANSFER + FRICTION_K * aimDist) / MAX_SHOT_SPEED, 0.25), 0.9)
+      }
+    }
+  }
+
   return {
-    dir: vRotate(vNorm(chosen.dir), angErr),
-    power: Math.min(Math.max(chosen.power * (1 + pErr), 0.08), 1),
+    dir: finalDir,
+    power: finalPower,
     call
   }
 }

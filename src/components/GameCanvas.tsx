@@ -201,7 +201,9 @@ export function drawBall(ctx: CanvasRenderingContext2D, ball: Ball, _table: Tabl
       } else {
         bx = rx; by = ry; bz = nz
       }
-      const uf = (Math.atan2(by, bx) * INV_2PI + 0.5) * tw
+      // u = atan2(by,bx)/2π（u=0 对应体 +x，与 stampBadge 的"u=0 显示徽标右侧"约定一致；
+      // 旧实现 +0.5 周期把经度整体偏转 180°，数字在球面上倒立显示）
+      const uf = (Math.atan2(by, bx) * INV_2PI + 1) * tw
       const vf = Math.acos(bz < -1 ? -1 : bz > 1 ? 1 : bz) * INV_PI * th
       const u0 = (Math.floor(uf) + tw) % tw // u 方向环绕（经度无缝）
       const v0 = Math.min(Math.floor(vf), th - 2)

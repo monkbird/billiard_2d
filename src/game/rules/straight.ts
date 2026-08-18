@@ -186,7 +186,7 @@ export function placeCueConstraint(state: StraightState): 'behind-head-string' |
 }
 
 // 重摆布局:14 颗球摆回三角(标准 15 位三角去掉顶点位,顶点空出供原位破坏球),
-// 行数 2+3+4+5,自第二排起向开球端展开(dir -1,与 table.ts 摆球同构)。
+// 行数 2+3+4+5,自第二排起向顶库端展开(dir +1,与 table.ts 摆球同构)。
 // 传入完整 TableGeom 时以 footSpot 为三角顶点;仅传 ballRadius(测试)时用默认球桌 footSpot
 export function rerackLayout(table: { ballRadius: number; footSpot?: Vec2 }): Vec2[] {
   const spacing = table.ballRadius * 2 + 0.2
@@ -198,7 +198,7 @@ export function rerackLayout(table: { ballRadius: number; footSpot?: Vec2 }): Ve
   rows.forEach((c, i) => {
     for (let j = 0; j < c; j++) {
       pts.push({
-        x: apexX - (i + 1) * dy,
+        x: apexX + (i + 1) * dy,
         y: apexY - ((c - 1) / 2) * spacing + j * spacing
       })
     }
