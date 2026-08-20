@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSimulation, isSettled, placeBall, placeCueBall, shoot, stepSimulation } from './engine'
 import { createTable, rackBalls } from '../table'
-import { BALL_RADIUS, MAX_SHOT_SPEED, TABLE_H, TABLE_W } from './constants'
+import { BALL_RADIUS, K_ROLL, MAX_SHOT_SPEED, TABLE_H, TABLE_W } from './constants'
 import { vDist } from './vec'
 import type { Ball } from '../types'
 
@@ -245,7 +245,7 @@ describe('shoot 击球点与自旋', () => {
     // 夹紧到 SPIN_MAX_TIP=0.7：v0' = 1200·(1-0.15·0.98) ≈ 1023.6
     expect(cue.vel.x).toBeCloseTo(1200 * (1 - 0.15 * (0.7 * 0.7 + 0.7 * 0.7)), 1)
     expect(cue.spin!.z).toBeCloseTo(0.6 * 0.7 * 1200, 1)
-    expect(cue.spin!.f).toBeCloseTo(1.0 * 0.7 * 1200, 1)
+    expect(cue.spin!.f).toBeCloseTo(K_ROLL * 0.7 * 1200, 1)
   })
 })
 
@@ -389,6 +389,48 @@ describe('placeBall 单球复位', () => {
     const sim = createSimulation(rackBalls(table, 'eightball'), table)
     expect(placeBall(sim, 999, { x: 100, y: 100 })).toBe(false)
     expect(placeBall(sim, -1, { x: 100, y: 100 })).toBe(false)
+  })
+  it('十球:按 id 定位摆回（balls 下标≠id，打进 6 号不得把 5 号摆回）', () => {
+    const sim = createSimulation(rackBalls(table, 'tenball'), table)
+    // 十球摆球顺序（10 号居中）使数组下标 ≠ 球 id：balls[6] 实际是 5 号球
+    expect(sim.balls[6].id).not.toBe(6)
+    const idx6 = sim.balls.findIndex((b) => b.id === 6)
+    const idx5 = sim.balls.findIndex((b) => b.id === 5)
+    const pos5 = { ...sim.balls[idx5].pos }
+    sim.balls[idx6].inPlay = false // 打进 6 号
+    const ok = placeBall(sim, 6, { x: 300, y: 300 })
+    expect(ok).toBe(true)
+    expect(sim.balls[idx6].inPlay).toBe(true) // 6 号回台
+    expect(sim.balls[idx6].pos).toEqual({ x: 300, y: 300 })
+    expect(sim.balls[idx5].inPlay).toBe(true) // 5 号未被误摆
+    expect(sim.balls[idx5].pos).toEqual(pos5) // 5 号位置未被改动
+  })
+  it('九球:按 id 定位摆回（balls 下标≠id）', () => {
+    const sim = createSimulation(rackBalls(table, 'nineball'), table)
+    expect(sim.balls[5].id).not.toBe(5) // balls[5] 是 9 号
+    const idx9 = sim.balls.findIndex((b) => b.id === 9)
+    sim.balls[idx9].inPlay = false
+    expect(placeBall(sim, 9, { x: 300, y: 300 })).toBe(true)
+    expect(sim.balls[idx9].inPlay).toBe(true)
+    expect(sim.balls[idx9].pos).toEqual({ x: 300, y: 300 })
+  })
+  it('全玩法:placeBall 按 id 摆回正确的球（打进 id 球→摆回 id 球原位，不得错位）', () => {
+    const rules = ['eightball', 'nineball', 'tenball', 'snooker', 'straight', 'onepocket'] as const
+    for (const rule of rules) {
+      const sim = createSimulation(rackBalls(table, rule), table)
+      for (const b of sim.balls) {
+        if (b.id === 0 || !b.inPlay) continue
+        const orig = { ...b.pos }
+        b.inPlay = false // 打进
+        expect(placeBall(sim, b.id, orig)).toBe(true)
+        const placed = sim.balls.find((x) => x.id === b.id)!
+        expect(placed.inPlay).toBe(true)
+        expect(placed.pos).toEqual(orig)
+        // 校验下标定位不误伤其他球：任意另一球 id 的 pos 未被改成 orig
+        const other = sim.balls.find((x) => x.id !== b.id && x.id !== 0)!
+        expect(other.pos).not.toEqual(orig)
+      }
+    }
   })
   it('相贴球:白球与目标球恰好相贴出杆,firstContactId 正确记录(评审修正 #14 测试锁定)', () => {
     // 现有引擎为"推进+穿透检测"(engine.ts:108-138),相贴球出杆必然穿透 0.5 帧触发 impulse,

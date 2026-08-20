@@ -283,11 +283,16 @@ export function drawPrediction(
 ): void {
   if (!pred) return
   const off = (p: { x: number; y: number }) => ({ x: MARGIN + p.x, y: MARGIN + p.y })
+  // 瞄准线（米白）：优先画接近段实际轨迹（含塞球 swerve 弯曲的数值积分路径），
+  // 侧塞时白球实际弯曲撞球，直线 [aimStart, aimEnd] 会指不到球——用 aimPath 让白线贴合实际
   ctx.setLineDash([8, 6])
-  // 瞄准线（米白）
   ctx.lineWidth = 2
   ctx.strokeStyle = 'rgba(240, 232, 210, 0.9)'
-  strokePoly(ctx, [pred.aimStart, pred.aimEnd].map(off))
+  if (pred.aimPath && pred.aimPath.length >= 2) {
+    strokePoly(ctx, pred.aimPath.map(off))
+  } else {
+    strokePoly(ctx, [pred.aimStart, pred.aimEnd].map(off))
+  }
   // 目标球轨迹（琥珀，细线低透明，弱化存在感）
   ctx.lineWidth = 1
   ctx.strokeStyle = 'rgba(255, 176, 84, 0.45)'
@@ -302,6 +307,16 @@ export function drawPrediction(
     ctx.beginPath()
     ctx.arc(p.x, p.y, pred.targetPocket.radius * 0.85, 0, Math.PI * 2)
     ctx.stroke()
+    ctx.lineWidth = 2
+  }
+  // 白球走位线（青绿细虚线）：碰目标球后白球的路径——随杆法实时变化
+  // （左右塞滑行段 swerve 弯曲 + 碰库 pull 出射角、低杆回拉、高杆跟进）
+  if (pred.cuePath.length >= 2) {
+    ctx.setLineDash([6, 5])
+    ctx.lineWidth = 1.6
+    ctx.strokeStyle = 'rgba(150, 220, 205, 0.85)'
+    strokePoly(ctx, pred.cuePath.map(off))
+    ctx.setLineDash([])
     ctx.lineWidth = 2
   }
   // 力度指示（左上角小胶囊）

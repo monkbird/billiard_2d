@@ -2,7 +2,7 @@ import {
   FRICTION_K, MIN_STOP_SPEED, MAX_SHOT_SPEED,
   RESTITUTION_BALL, RESTITUTION_RAIL, SUBSTEP_DT,
   SLIDE_DECEL, SPIN_DECAY,
-  RAIL_SPIN_K, RAIL_SLIDE, SN_D_RADIUS
+  RAIL_SPIN_K, RAIL_SLIDE, SN_D_RADIUS, SWERVE_K
 } from './constants'
 import { closestPointOnSegment, vAdd, vClamp, vDist, vDot, vLen, vNorm, vScale, vSub } from './vec'
 import { tipToSpin } from '../input/tip'
@@ -247,9 +247,14 @@ function substep(sim: Simulation, h: number): void {
     }
     // 前后旋：滑动收敛到滚动。摩擦作用于接触点滑速 vc = v − f（f 为 R·ω 线速度当量，滚动条件 f=v）：
     // 线速度与前后旋分别以 SLIDE_DECEL 与 2.5×SLIDE_DECEL 收敛，|vc| 总衰减率 3.5×SLIDE_DECEL。
-    // dv 以 |vc|/3.5 封顶 → 每步恰落滚动线或同侧逼近，无过冲振荡（原"吸附到滚动"防振荡分支
-    // 因此为死代码：2.5·dv ≤ 2.5/3.5·|vc| < |vc|，分支门 |vc|>1 内恒不成立，已删除）。
-    // 线速度允许越过 0 反向（拉杆：白球后旋被摩擦反向拖回），方向反转时自旋相对新方向取反
+    // dv 以 |vc|/3.5 封顶 → 每步恰落滚动线或同侧逼近，无过冲振荡。
+    // 线速度允许越过 0 反向（拉杆：白球后旋被摩擦反向拖回），方向反转时 f 相对新方向取反。
+    // 垂直轴侧旋 z 不参与平移摩擦（摩擦在接触点，力矩 r×F 为水平向量，对垂直轴零力矩）：
+    // 仅按 SPIN_DECAY 指数衰减（桌面阻尼）与碰库 RAIL_SLIDE 耗散——侧旋能保持全程、供碰库 pull。
+    // 塞球滑行段横向弯曲（swerve）：接触点横向滑速 z 在总滑速 |vc| 中占的比例，分配横向摩擦
+    // 冲量（真实库仑模型：横向力 = μmg·(z/|vc|)，与纵向摩擦共享 SLIDE_DECEL）。方向与碰库 pull
+    // 相反（右塞滑行左弯、碰库右跑）。滑动段判定仍用纵向 |vc|——z 不延长滑行期（垂直轴旋转
+    // 不产生接触点纵向滑速），滚动后无 swerve
     const vc = speed - sp.f
     if (Math.abs(vc) > 1) {
       const s = Math.sign(vc)
@@ -260,8 +265,12 @@ function substep(sim: Simulation, h: number): void {
       // 由下方翻转路径接管过零（下一次步即被摩擦反向加速）
       const nv = Math.abs(nv0) < 1e-6 ? -1e-3 : nv0
       sp.f += (dv * s) * 2.5
-      b.vel = vScale(dir, nv)
-      // 线速度越过 0 反向：自旋相对新运动方向取反（世界系角速度不变）
+      // swerve 横向冲量：dvLat = SWERVE_K·min(SLIDE_DECEL·h, |vc|/3.5)·(z/|vc|)，加到 −perp
+      const vcTot = Math.hypot(vc, sp.z)
+      const dvLat = SWERVE_K * Math.min(SLIDE_DECEL * h, vcTot / 3.5) * (sp.z / vcTot)
+      const perp = { x: -dir.y, y: dir.x }
+      b.vel = vAdd(vScale(dir, nv), vScale(perp, -dvLat))
+      // 线速度越过 0 反向：f 相对新运动方向取反（z 为垂直轴分量，世界系不变，不取反）
       if (nv < 0) sp.f = -sp.f
     } else {
       // 滚动：指数衰减，f 跟随 v
@@ -269,7 +278,7 @@ function substep(sim: Simulation, h: number): void {
       b.vel = vScale(b.vel, k)
       sp.f = vLen(b.vel)
     }
-    // 侧旋独立衰减
+    // 垂直轴侧旋独立衰减（桌面阻尼）
     sp.z *= Math.exp(-SPIN_DECAY * h)
     if (Math.abs(sp.z) < 1e-6 && Math.abs(sp.f) < 1e-6) b.spin = undefined
   }
@@ -331,18 +340,21 @@ export function placeCueBall(sim: Simulation, pos: Vec2, constraint: 'free' | 'b
   return true
 }
 
-// 单球复位（14.1 重摆 / 斯诺克彩球置点的基础原语）。
-// 与 placeCueBall 的差异：任意球 id（balls[id]，id 与下标一致是引擎约定）；
+// 单球复位（14.1 重摆 / 斯诺克彩球置点 / 九球十球犯规进袋球摆回置球点的基础原语）。
+// 与 placeCueBall 的差异：任意球 id（按 id 查找——九球/十球摆球顺序使 balls[id] 下标 ≠ 球 id，
+// 如十球 balls[6]=5 号，打进 6 号若按 balls[6] 会把 5 号摆回；故用 find(id) 定位）；
 // 约束为"台面内 + 袋口捕获区外 + 不与其他 inPlay 球重叠"——无 D 区/开球线约束（调用方自行保证，
 // 复位目标位由规则层给出）。袋口捕获区检查镜像 placeCueBall（dist < p.radius + R，与 substep
 // 捕获半径一致）：摆进捕获圆内的球下一帧即被捕获，拒绝摆放。
 // 重叠检测与 placeCueBall 同容差：vDist < 2R 拒绝，恰好相贴（==2R）放行。
-// id 越界（id < 0 || id >= balls.length）直接返回 false，不触碰 balls[id]。
+// id 越界（id < 0 || id >= balls.length）或找不到直接返回 false，不触碰任何球。
 // 失败（越界/袋口捕获区/重叠/id 越界）不改动球状态；成功置 inPlay=true、vel={0,0}、pos 深拷贝
 export function placeBall(sim: Simulation, id: number, pos: Vec2): boolean {
   const { table, balls } = sim
   const R = table.ballRadius
   if (id < 0 || id >= balls.length) return false
+  const target = balls.find((b) => b.id === id)
+  if (!target) return false
   if (pos.x < table.bounds.x + R || pos.x > table.bounds.x + table.bounds.w - R) return false
   if (pos.y < table.bounds.y + R || pos.y > table.bounds.y + table.bounds.h - R) return false
   // 袋口捕获区（与 placeCueBall/substep 捕获半径一致）：摆进捕获圆内的球下一帧即被捕获
@@ -353,7 +365,6 @@ export function placeBall(sim: Simulation, id: number, pos: Vec2): boolean {
     if (!b.inPlay || b.id === id) continue
     if (vDist(b.pos, pos) < b.radius + R) return false
   }
-  const target = balls[id]
   target.pos = { ...pos }
   target.vel = { x: 0, y: 0 }
   target.inPlay = true

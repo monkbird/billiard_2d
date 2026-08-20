@@ -128,7 +128,9 @@ function triangle(apexX: number, apexY: number, count: number, dir: 1 | -1 = 1):
   return rackPositions(apexX, apexY, rows, dir)
 }
 
-// 白球 + 逐球拼装：位置与 ids 一一对应（ids 顺序即数组顺序）
+// 白球 + 逐球拼装：位置与 ids 一一对应（ids 顺序即数组顺序）。
+// 注意：九球/十球的摆球顺序（9 号/10 号居中排）会使数组下标 ≠ 球 id——
+// 依赖 balls[id] 下标约定处必须改用 id 查找（见 engine.placeBall 的 find 定位）
 function makeBalls(cuePos: Vec2, ids: number[], positions: Vec2[]): Ball[] {
   const balls: Ball[] = [
     { id: 0, pos: { ...cuePos }, vel: { x: 0, y: 0 }, radius: BALL_RADIUS, inPlay: true }

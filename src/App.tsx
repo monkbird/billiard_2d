@@ -303,11 +303,18 @@ export default function App() {
     })
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
-    setGameState(next)
-    // 击球后清 UI 声明（续杆时玩家重新叫袋；game-over 保留声明字段无碍）
-    setGameState((p) => (p.rule === 'tenball' || p.rule === 'straight') && p.phase !== 'game-over'
-      ? { ...p, called: null }
-      : p)
+    // 击球后清 UI 声明（续杆时玩家重新叫袋；game-over 保留声明字段无碍）。
+    // 必须同步 gameStateRef.current：React 批处理会把两次 setGameState 合并成一次渲染，
+    // 若 ref 仍是旧的 next（含 called），spotPending effect 的真守卫
+    // "gameStateRef.current !== snapshot" 会永远拦截 → 十球/14.1 未按声明/犯规进袋球
+    // 永不摆回（只在 HUD 显示进袋、桌面无球）。ref 与渲染 state 保持一致即可通过守卫
+    if ((next.rule === 'tenball' || next.rule === 'straight') && next.phase !== 'game-over') {
+      const cleared = { ...next, called: null }
+      gameStateRef.current = cleared
+      setGameState(cleared)
+    } else {
+      setGameState(next)
+    }
     // host 权威：每次结算后广播权威状态（含 game-over），guest 覆盖本地乐观模拟结果
     if (onlineRef.current?.role === 'host' && onlineRef.current.net) {
       onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current!.balls, gameState: next })

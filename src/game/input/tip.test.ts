@@ -38,7 +38,7 @@ describe('tipToSpin（引擎 shoot 与预测共用）', () => {
     const r = tipToSpin({ x: 0, y: -0.7 }, 1200)
     expect(r.spin).toEqual({ z: 0, f: K_ROLL * -0.7 * 1200 })
     expect(r.spin!.z).toBeCloseTo(K_SIDE * 0 * 1200, 6)
-    expect(r.spin!.f).toBeCloseTo(-840, 6)
+    expect(r.spin!.f).toBeCloseTo(K_ROLL * -0.7 * 1200, 6)
     expect(r.v0).toBeCloseTo(1200 * (1 - K_TIP_LOSS * 0.49), 6)
   })
 
