@@ -106,9 +106,11 @@ export function createGame(mode: MatchMode): SnookerState {
 // 彩球阶段 → 当前目标彩球(colorOn,为 null 时按颜色顺序索引推导)
 export function legalTargets(state: SnookerState): number[] {
   const reds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter((id) => !state.pocketed.includes(id))
-  if (state.freeBall !== null) return [state.freeBall, ...reds]
-  if (state.redsLeft > 0) return reds
-  return [currentTarget(state)].filter((id): id is number => id !== null)
+  const actual = state.redsLeft > 0
+    ? (state.colorOn === null ? reds : [state.colorOn])
+    : [currentTarget(state)].filter((id): id is number => id !== null)
+  // 自由球是 ball-on 的替代目标；真正的 ball-on 仍可直接击打。
+  return state.freeBall !== null ? [state.freeBall, ...actual.filter((id) => id !== state.freeBall)] : actual
 }
 
 // 当前目标彩球(彩球阶段):colorOn 为 null(红清后刚进入顺序)时按 COLOR_SEQ[currentColorIdx] 推导
@@ -169,8 +171,11 @@ export function computeSnookered(balls: Ball[], state: SnookerState): boolean {
 // 红球阶段进袋合法性(Split Pot):全红(任意颗,含红后连红简化) / 恰为 colorOn 单颗(红后彩球杆) /
 // 自由球杆(红球或指定彩球,指定彩球当红球)
 function redsPhasePotLegal(potted: number[], colorOn: number | null, freeBall: number | null): boolean {
+  if (colorOn !== null) {
+    // 进红后的下一杆只有所选彩球（或其自由球替代）为 ball-on，不能继续打红。
+    return potted.length === 1 && (potted[0] === colorOn || potted[0] === freeBall)
+  }
   if (potted.every((id) => id >= 1 && id <= 15)) return true
-  if (colorOn !== null && potted.length === 1 && potted[0] === colorOn) return true
   if (freeBall !== null && potted.every((id) => (id >= 1 && id <= 15) || id === freeBall)) return true
   return false
 }
@@ -201,14 +206,12 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
   //    - 白球进袋(in-off)/ 未碰球
   //    - 首碰不合法:红球阶段——须为红球/自由球/当前彩球(红后打彩);彩球阶段——须为目标彩球
   //    - Split Pot:红球阶段进袋须全红或恰为 colorOn 或自由球+红;彩球阶段恰为目标彩球单颗
-  //    - R1 判据:无进球须触球后碰库(railAfterContact 而非 railContact——白球先碰库再
-  //      轻蹭目标球、之后无球碰库且无进球是真实犯规)
+  // 斯诺克没有美式台球的“无进球必须碰库”要求；合法先碰 ball-on 即可。
   let foul = cuePocketed || first === null
   if (!foul && first !== null) {
     const firstLegal = inRedPhase
       ? (state.freeBall !== null && first === state.freeBall) ||
-        (first >= 1 && first <= 15) ||
-        (state.colorOn !== null && first === state.colorOn)
+        (state.colorOn === null ? first >= 1 && first <= 15 : first === state.colorOn)
       : (state.freeBall !== null && first === state.freeBall) || first === target
     if (!firstLegal) {
       foul = true
@@ -220,7 +223,6 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
       if (!potLegal) foul = true
     }
   }
-  if (!foul && pocketedOthers.length === 0 && !o.railAfterContact) foul = true
 
   // 2. 罚分:4 起,按最高相关球(VALUE[first]/VALUE[colorOn]/VALUE[进袋彩球])上浮,加给对方
   const involved = [first, target, ...pocketedOthers].map((id) => (id === null ? 0 : (VALUE[id] ?? 0)))
@@ -234,12 +236,11 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
     const redsLeft = state.redsLeft - redsPotted.length
     // miss 判定(评审修订):犯规且未碰合法目标球(未碰球/碰错球)、白球未进袋、未被斯诺克
     // (被斯诺克时未命中目标不算 miss)、台面存在可打的合法目标 → 判 miss,对方可要求重摆;
-    // 先碰合法目标(碰库不足等)或进袋组合非法(红+彩同杆)不算 miss
+    // 先碰合法目标或进袋组合非法(红+彩同杆)不算 miss
     const firstLegalHit = first !== null &&
       (inRedPhase
         ? (state.freeBall !== null && first === state.freeBall) ||
-          (first >= 1 && first <= 15) ||
-          (state.colorOn !== null && first === state.colorOn)
+          (state.colorOn === null ? first >= 1 && first <= 15 : first === state.colorOn)
         : (state.freeBall !== null && first === state.freeBall) || first === target)
     const missTargetAvailable =
       (inRedPhase ? state.redsLeft > 0 || (target !== null && !state.pocketed.includes(target)) : target !== null && !state.pocketed.includes(target))
@@ -287,11 +288,13 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
 
   if (pocketedOthers.length > 0) {
     if (inRedPhase) {
-      if (state.colorOn !== null && pocketedOthers.length === 1 && pocketedOthers[0] === state.colorOn) {
+      if (state.colorOn !== null && pocketedOthers.length === 1 &&
+          (pocketedOthers[0] === state.colorOn || pocketedOthers[0] === state.freeBall)) {
         // 红后彩球杆:进彩 +VALUE 记分后复位,回红球阶段;
         // 最后一颗红已清(redsLeft 将达 0)→ 激活彩球顺序进入黄球(COLOR_SEQ[0])
         scores[me] += VALUE[state.colorOn]
-        spotPending = [...spotPending, state.colorOn]
+        // 自由球替代彩球时复位实际进袋的指定球；否则复位 ball-on 本身。
+        spotPending = [...spotPending, pocketedOthers[0]]
         colorOnNext = redsLeft === 0 ? COLOR_SEQ[0] : null
         if (redsLeft === 0) colorSeqActive = true
       } else {
@@ -355,7 +358,7 @@ export function applyShot(state: SnookerState, o: ShotOutcome): SnookerState {
       }
     }
   } else {
-    // 无进球:合法换人(触球后碰库已校验);换人重置——红球未清 colorOn=null,彩球阶段保持推进值
+    // 无进球:合法换人；红球未清时 colorOn 重置，彩球阶段保持推进值
     colorOnNext = redsLeft > 0 ? null : state.colorOn
     currentPlayer = opp
     message = '换对方击球'
@@ -411,7 +414,7 @@ export function placeCueConstraint(state: SnookerState): 'snooker-d' | 'free' {
 export function spotTargetPos(id: number, occupied: Record<number, boolean>): Vec2 {
   const own = SPOT_POS[id]
   if (!own) return { x: TABLE_W / 4, y: TABLE_H / 2 } // 异常 id 兜底(不应发生)
-  if (!occupied[id] && !occupied[0]) return { ...own }
+  if (!occupied[id]) return { ...own }
   // 自身点位被占 → 按分值降序找最高分空点位(跳过自身)
   const colors = [...COLOR_SEQ].sort((a, b) => VALUE[b] - VALUE[a])
   for (const c of colors) {

@@ -64,7 +64,12 @@ describe('nineball AI 顺序制回归(球堆方向 + 首碰校验)', () => {
         const target = r9.legalTargets(state)[0] ?? null
         shoot(sim, s.dir, s.power)
         for (let i = 0; i < 30000 && !isSettled(sim); i++) stepSimulation(sim, 1 / 60)
-        const outcome = outcomeOf(sim)
+        const outcome = {
+          ...outcomeOf(sim),
+          ...(state.phase === 'break' ? { headStringCrossBallIds: [1, 2, 3] } : {})
+        }
+        // 本测试锁定 AI 首碰/目标选择，不重复验证 GameCanvas 的开球线穿越采样；
+        // 给开球注入已由规则单测覆盖的合法三球进度，避免进入处置选择状态干扰后续杆。
         const pocketedOthers = outcome.pocketedIds.filter((id) => id !== 0)
         if (state.phase === 'break' && outcome.firstContactId !== 1) breakFirstNotOne++
         const foul = outcome.pocketedIds.includes(0) || outcome.firstContactId === null || outcome.firstContactId !== target

@@ -73,7 +73,7 @@ describe('红彩交替', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [1] })
     expect(n.pocketed).toEqual([1])
     const targets = legalTargets(n)
-    expect(targets).toHaveLength(14)
+    expect(targets).toEqual([BLACK])
     expect(targets).not.toContain(1) // 已进袋红球不再是合法目标
   })
   it('彩球阶段进袋的彩球永久离台,记入 pocketed(不再复位)', () => {
@@ -219,9 +219,9 @@ describe('犯规与罚分', () => {
     expect(n.currentPlayer).toBe(1)
     expect(n.colorOn).toBeNull()
   })
-  it('无进球且触球后未碰库(R1 判据):railContact=true 同样犯规', () => {
+  it('合法先碰目标后无进球、无碰库仍是合法杆', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: false, pocketedIds: [] })
-    expect(n.scores[1]).toBe(4)
+    expect(n.scores[1]).toBe(0)
     expect(n.currentPlayer).toBe(1)
   })
 })
@@ -257,9 +257,10 @@ describe('miss 判定(评审修订)', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [0] })
     expect(n.missPending).toBe(false)
   })
-  it('先碰合法目标(碰库不足)犯规 → 不算 miss', () => {
+  it('先碰合法目标即使未碰库也合法，当然不算 miss', () => {
     const n = applyShot(play, { firstContactId: 1, railContact: true, railAfterContact: false, pocketedIds: [] })
     expect(n.missPending).toBe(false)
+    expect(n.scores).toEqual([0, 0])
   })
   it('死锁态(目标彩球已在袋)→ 不判 miss(无合法目标可打)', () => {
     const g = { ...play, redsLeft: 0, colorOn: null, pocketed: [...REDS, YELLOW] } as SnookerState
@@ -410,8 +411,8 @@ describe('彩球复位优先级(spotTargetPos)', () => {
     const p = spotTargetPos(BLACK, {})
     expect(p).toEqual({ x: 818, y: 225 })
   })
-  it('自身点位被白球(id 0)占用 → 找最高分空点位', () => {
-    const p = spotTargetPos(BLACK, { 0: true })
+  it('自身点位被任意球占用 → 找最高分空点位', () => {
+    const p = spotTargetPos(BLACK, { [BLACK]: true })
     expect(p).toEqual({ x: 675, y: 225 }) // 粉球点位(最高分空位)
   })
   it('自身点位被彩球占 → 最高分空点位', () => {

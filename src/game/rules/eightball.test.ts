@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { applyShot, confirmCuePlaced, countRemaining, createGame, legalTargets, placeCueConstraint } from './eightball'
+import { applyShot, confirmCuePlaced, countRemaining, createGame, legalTargets, placeCueConstraint, resolveBreakEightChoice } from './eightball'
 import type { GameState } from './eightball'
 import type { ShotOutcome } from './types'
 import type { BallGroup } from '../types'
 
 function shot(partial: Partial<ShotOutcome>): ShotOutcome {
-  return { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactCounts: {}, ...partial }
+  const ids = partial.pocketedIds ?? []
+  const firstObject = ids.find((id) => id !== 0)
+  const autoCall = firstObject === undefined ? undefined : { ballId: firstObject, pocket: 0 }
+  const autoPockets = firstObject === undefined ? {} : { [firstObject]: 0 }
+  return { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactCounts: {},
+    called: autoCall, pocketedPockets: autoPockets, ...partial }
 }
 
 // 通用中间状态：solid 方为玩家 0，花色已定，进行中
@@ -18,6 +23,17 @@ describe('开球阶段', () => {
     const s = applyShot(createGame('pvp'), shot({ firstContactId: 2, railAfterContact: false, pocketedIds: [] }))
     expect(s.phase).toBe('free-ball')
     expect(s.currentPlayer).toBe(1)
+  })
+
+  it('开球未进球须至少四颗目标球碰库', () => {
+    const legal = applyShot(createGame('pvp'), shot({
+      firstContactId: 1, pocketedIds: [], railContactBallIds: [1, 2, 3, 4]
+    }))
+    expect(legal.phase).toBe('play')
+    const foul = applyShot(createGame('pvp'), shot({
+      firstContactId: 1, pocketedIds: [], railContactBallIds: [1, 2, 3]
+    }))
+    expect(foul.phase).toBe('free-ball')
   })
 
   it('开球进球不定花色（WPA：球台保持开放），开球方继续击球', () => {
@@ -40,16 +56,31 @@ describe('开球阶段', () => {
     expect(s.currentPlayer).toBe(1)
   })
 
-  it('开球 8 号进袋不犯规 → 重摆重开', () => {
+  it('合法开球进 8 号 → 开球方可选复位继续或重新开球', () => {
     const s = applyShot(createGame('pvp'), shot({ firstContactId: 8, pocketedIds: [8] }))
-    expect(s.needsRerack).toBe(true)
-    expect(s.phase).not.toBe('game-over')
+    expect(s.breakChoicePending).toBe(true)
+    expect(s.currentPlayer).toBe(0)
+    const spot = resolveBreakEightChoice(s, false)
+    expect(spot.spotPending).toContain(8)
+    expect(spot.phase).toBe('play')
+    const rerack = resolveBreakEightChoice(s, true)
+    expect(rerack.needsRerack).toBe(true)
+    expect(rerack.phase).toBe('break')
   })
 
-  it('开球白球与 8 号同进 → 判负', () => {
+  it('开球白球与 8 号同进不判负 → 对方选择，复位继续须线后自由球', () => {
     const s = applyShot(createGame('pvp'), shot({ firstContactId: 8, pocketedIds: [0, 8] }))
-    expect(s.phase).toBe('game-over')
-    expect(s.winner).toBe(1)
+    expect(s.phase).toBe('free-ball')
+    expect(s.breakChoicePending).toBe(true)
+    expect(s.currentPlayer).toBe(1)
+    expect(s.winner).toBeNull()
+    const spot = resolveBreakEightChoice(s, false)
+    expect(spot.phase).toBe('free-ball')
+    expect(placeCueConstraint(spot)).toBe('behind-head-string')
+    expect(confirmCuePlaced(spot).breakCueBehindHead).toBe(false)
+    const rerack = resolveBreakEightChoice(s, true)
+    expect(rerack.phase).toBe('break')
+    expect(rerack.currentPlayer).toBe(1)
   })
 })
 
@@ -92,6 +123,24 @@ describe('进行中犯规判定', () => {
     expect(s.pocketed).toContain(2)
   })
 
+  it('目标球进错袋仍落袋，但不续杆也不计街机分', () => {
+    const s = applyShot(mid, shot({
+      firstContactId: 2, pocketedIds: [2], called: { ballId: 2, pocket: 1 }, pocketedPockets: { 2: 0 }
+    }))
+    expect(s.pocketed).toContain(2)
+    expect(s.currentPlayer).toBe(1)
+    expect(s.scores).toEqual([0, 0])
+  })
+
+  it('开放球台按声明且成功的球确定花色，不受同杆先落袋球影响', () => {
+    const open: GameState = { ...createGame('pvp'), phase: 'play' }
+    const s = applyShot(open, shot({
+      firstContactId: 9, pocketedIds: [9, 2], called: { ballId: 2, pocket: 1 }, pocketedPockets: { 9: 0, 2: 1 }
+    }))
+    expect(s.groups).toEqual(['solid', 'stripe'])
+    expect(s.currentPlayer).toBe(0)
+  })
+
   it('未进球换人', () => {
     const s = applyShot(mid, shot({ firstContactId: 2, pocketedIds: [] }))
     expect(s.currentPlayer).toBe(1)
@@ -120,6 +169,15 @@ describe('8 号球胜负', () => {
     const s = applyShot(mid, shot({ firstContactId: 8, pocketedIds: [8] }))
     expect(s.phase).toBe('game-over')
     expect(s.winner).toBe(0)
+  })
+
+  it('已清完但 8 号进入非声明袋 → 判负', () => {
+    const mid: GameState = { ...midState(), pocketed: [1, 2, 3, 4, 5, 6, 7] }
+    const s = applyShot(mid, shot({
+      firstContactId: 8, pocketedIds: [8], called: { ballId: 8, pocket: 1 }, pocketedPockets: { 8: 0 }
+    }))
+    expect(s.phase).toBe('game-over')
+    expect(s.winner).toBe(1)
   })
 
   it('8 号与白球同进 → 判负', () => {
@@ -207,6 +265,12 @@ describe('RuleModule 接口', () => {
     const g = createGame('ai')
     // 注:默认 sort() 按字典序(10 < 2),集合比较需数值比较器
     expect(legalTargets(g).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15])
+  })
+  it('legalTargets 不返回已经落袋的球', () => {
+    const open: GameState = { ...createGame('ai'), pocketed: [1, 10] }
+    expect(legalTargets(open)).not.toEqual(expect.arrayContaining([1, 10]))
+    const assigned: GameState = { ...midState(), pocketed: [1, 2] }
+    expect(legalTargets(assigned)).toEqual([3, 4, 5, 6, 7])
   })
   it('八球开球阶段自由球约束为开球线后', () => {
     expect(placeCueConstraint(createGame('ai'))).toBe('behind-head-string')

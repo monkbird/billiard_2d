@@ -314,6 +314,20 @@ describe('evaluateAchievements 高分与 AI 类', () => {
     expect(ids(base({ winner: 0 }), totals({ onlineWins: 3 }))).not.toContain('online-ace')
   })
 
+  it('联机 guest 的通用胜场与技巧成就按本机玩家 2 视角判定', () => {
+    const guestWin = base({
+      rule: 'snooker', winner: 1, onlineRole: 'guest', mode: 'pvp', difficulty: null,
+      fouls: [2, 0], scores: [20, 110], maxShotPots: [5, 1], breakPotted: true
+    })
+    const unlocked = ids(guestWin, totals({ wins: 1 }))
+    expect(unlocked).toContain('first-win')
+    expect(unlocked).toContain('clean-win')
+    expect(unlocked).toContain('snooker-century')
+    expect(unlocked).not.toContain('quint-pot') // 对手完成的单杆五球不能记到本机
+    expect(unlocked).not.toContain('break-pot') // guest 不是开球方
+    expect(unlocked).not.toContain('pvp-king') // 联机不属于同屏双人
+  })
+
   it('同屏对决：完成一局双人模式', () => {
     expect(ids(base({}), totals({ pvpGames: 0 }))).not.toContain('pvp-duel')
     expect(ids(base({}), totals({ pvpGames: 1 }))).toContain('pvp-duel')

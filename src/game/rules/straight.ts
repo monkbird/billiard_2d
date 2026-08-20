@@ -3,10 +3,10 @@
 // 未按声明进球 = Loss of turn:球留袋、换对方、不犯规、不给自由球;每球 +1 分,先到 150 胜;
 // 打进第 14 颗触发重摆(breakBallId = 台面剩余那颗,留原位;顶点位空出),pocketed 清空与台面一致;
 // 一杆双进清台(14+15 同杆)→ breakBallId = 最后进袋球(App 层复位 footSpot);重摆与胜负独立(先判重摆,≥150 判胜);
-// 犯规(白球进袋/未碰球/无进球且触球后未碰库)→ 罚 1 分给对方 + D 区(placeCueConstraint free-ball → 'behind-head-string'),
+// 普通犯规扣本方 1 分；开球犯规扣 2 分；仅白球落袋时对方在开球线后手摆，
 // 犯规进袋球一律 spotPending 摆回置球点(评审修订——旧实现留袋致台面球永久流失、重摆判定
 // state.pocketed.length>=14 被犯规洗袋污染提前触发;摆回后台面球数与合法进球一致);
-// 开球不是叫球(WPA):跳过 called 校验;开球合法性 = railContactBallIds 中非白球 ≥2 颗碰库或有进球;
+// 开球可叫球；未合法叫进球时，白球与至少两颗目标球必须各碰库；
 // ballStyle 同八球(1-15 实色/条纹带号码徽章)。
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
 import type { Ball } from '../types'
@@ -28,6 +28,10 @@ export interface StraightState extends BaseGameState {
   breakBallId: number | null
   called: { ballId: number; pocket: number } | null
   spotPending: number[]
+  foulStreaks: [number, number]
+  breakChoicePending: boolean
+  breakFoulPlayer: 0 | 1
+  fullRerack: boolean
 }
 
 export function createGame(mode: MatchMode): StraightState {
@@ -44,7 +48,7 @@ export function createGame(mode: MatchMode): StraightState {
     target: 150,
     breakBallId: null,
     called: null,
-    spotPending: []
+    spotPending: [], foulStreaks: [0, 0], breakChoicePending: false, breakFoulPlayer: 0, fullRerack: false
   }
 }
 
@@ -54,7 +58,7 @@ export function legalTargets(state: StraightState): number[] {
 }
 
 export function applyShot(state: StraightState, o: ShotOutcome): StraightState {
-  if (state.phase === 'game-over') return state
+  if (state.phase === 'game-over' || state.breakChoicePending) return state
   const cuePocketed = o.pocketedIds.includes(0)
   const pocketedOthers = o.pocketedIds.filter((id) => id !== 0)
   const first = o.firstContactId
@@ -66,91 +70,130 @@ export function applyShot(state: StraightState, o: ShotOutcome): StraightState {
   let foul = cuePocketed || first === null
   if (!foul && pocketedOthers.length === 0 && !o.railAfterContact) foul = true
 
-  // 重摆时机(先于胜负判定,评审修正):本杆后台面非白球已进 14 颗(恰剩 1 颗未进)或全部进袋(一杆双进清台)。
-  // breakBallId = 台面剩余那颗(留原位);双进清台 → breakId 为 null,取最后进袋球(App 复位 footSpot);
-  // pocketed 清空与台面物理一致;scores 保留——重摆与胜负独立。
-  // 仅非犯规路径触发(犯规进袋球摆回,不推进清台进度,避免重摆被犯规洗袋提前触发)
+  // 只有合法叫进球才推进清台并可能触发重摆；犯规或未按声明进球都复位，不能误触第 14 球重摆。
   let pocketed = [...state.pocketed]
   let needsRerack = false
   let breakBallId: number | null = null
   let spotPending = [...state.spotPending]
-  if (!foul && state.pocketed.length + pocketedOthers.length >= 14) {
-    const onTableBefore = legalTargets(state)
-    const breakId = onTableBefore.find((id) => !pocketedOthers.includes(id)) ?? null
-    needsRerack = true
-    breakBallId = breakId ?? pocketedOthers[pocketedOthers.length - 1] ?? null
-    pocketed = [] // 重摆后 14 颗全部回台,本次进袋球随重摆回台不记 pocketed
-  } else if (pocketedOthers.length > 0) {
-    // 非重摆:进袋球永久离台(合法进球/Loss of turn 留袋)
-    pocketed = [...pocketed, ...pocketedOthers]
+  const acceptLegalPots = () => {
+    if (state.pocketed.length + pocketedOthers.length >= 14) {
+      const onTableBefore = legalTargets(state)
+      const breakId = onTableBefore.find((id) => !pocketedOthers.includes(id)) ?? null
+      needsRerack = true
+      breakBallId = breakId ?? pocketedOthers[pocketedOthers.length - 1] ?? null
+      pocketed = []
+    } else {
+      pocketed = [...state.pocketed, ...pocketedOthers]
+    }
   }
 
   const scores: [number, number] = [...state.scores]
+  const foulStreaks: [number, number] = [...state.foulStreaks]
 
-  // 开球阶段:14.1 开球不是叫球(WPA),跳过 called 校验(未声明不误判 Loss of turn);
-  // 开球合法性:railContactBallIds 中非白球 ≥2 颗碰库,或有进球(既有字段,无协议改动)
+  // 开球可声明进球；若没有合法叫进球，白球及至少两颗目标球必须各碰库。
   if (state.phase === 'break') {
-    const twoRails = (o.railContactBallIds?.filter((id) => id !== 0).length ?? 0) >= 2
-    const breakFoul = foul || (pocketedOthers.length === 0 && !twoRails)
+    const railIds = new Set(o.railContactBallIds ?? [])
+    const cueAndTwoObjects = railIds.has(0) && [...railIds].filter((id) => id !== 0).length >= 2
+    const calledSuccess = called !== null
+      && pocketedOthers.includes(called.ballId)
+      && (o.pocketedPockets === undefined || o.pocketedPockets[called.ballId] === called.pocket)
+    const breakFoul = cuePocketed || first === null || (!calledSuccess && !cueAndTwoObjects)
     if (breakFoul) {
-      scores[1 - me] += 1
+      scores[me] -= 2
       // 犯规进袋球摆回置球点,不计分、不推进清台进度
       return {
         ...state, pocketed: state.pocketed, scores, spotPending: [...spotPending, ...pocketedOthers],
-        phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1, message: '犯规!对方获得 1 分,白球摆回开球线后'
+        phase: cuePocketed ? 'free-ball' : 'play', currentPlayer: (1 - me) as 0 | 1,
+        breakChoicePending: true, breakFoulPlayer: me, called: null,
+        message: '开球犯规!扣 2 分,对方可接受台面或要求重新开球'
       }
     }
-    if (pocketedOthers.length > 0) {
+    foulStreaks[me] = 0
+    if (calledSuccess) {
+      acceptLegalPots()
       scores[me] += pocketedOthers.length
-      return { ...state, pocketed, scores, spotPending, needsRerack, breakBallId, phase: 'play', message: '开球进球,继续击球' }
+      if (scores[me] >= state.target) {
+        return {
+          ...state, pocketed: [...state.pocketed, ...pocketedOthers], scores, foulStreaks, spotPending: [],
+          needsRerack: false, breakBallId: null, phase: 'game-over', winner: me,
+          message: `达到 ${state.target} 分,获胜!`
+        }
+      }
+      return { ...state, pocketed, scores, spotPending, foulStreaks, needsRerack, breakBallId, phase: 'play', message: '开球进球,继续击球' }
     }
     return {
-      ...state, pocketed, scores, spotPending, needsRerack, breakBallId, phase: 'play',
-      currentPlayer: (1 - me) as 0 | 1, message: '换对方击球'
+      ...state, pocketed: state.pocketed, scores, foulStreaks,
+      spotPending: [...spotPending, ...pocketedOthers], needsRerack: false, breakBallId: null, phase: 'play',
+      currentPlayer: (1 - me) as 0 | 1,
+      message: pocketedOthers.length > 0 ? '未按声明进球,进袋球摆回并换对方击球' : '合法安全开球,换对方击球'
     }
   }
 
-  // 犯规:罚 1 分给对方 + D 区(14.1 犯规后白球 in-hand 在开球线后,无任意位置自由球),
+  // 普通犯规扣本方 1 分；只有白球落袋时，对方才在开球线后获得手中球。
   // 犯规进袋球摆回置球点(评审修订:标准规则犯规进袋球必须摆回,不留袋)
   if (foul) {
-    scores[1 - me] += 1
+    scores[me] -= 1
+    foulStreaks[me]++
+    if (foulStreaks[me] >= 3) {
+      scores[me] -= 15
+      foulStreaks[me] = 0
+      return {
+        ...state, scores, foulStreaks, pocketed: [], spotPending: [], called: null,
+        needsRerack: true, fullRerack: true, breakBallId: null, phase: 'break', currentPlayer: me,
+        message: `玩家${me + 1}连续三次犯规,追加扣 15 分并重新开球`
+      }
+    }
     return {
-      ...state, pocketed: state.pocketed, scores, spotPending: [...spotPending, ...pocketedOthers],
-      phase: 'free-ball', currentPlayer: (1 - me) as 0 | 1, message: '犯规!对方获得 1 分,白球摆回开球线后'
+      ...state, pocketed: state.pocketed, scores, foulStreaks, spotPending: [...spotPending, ...pocketedOthers],
+      phase: cuePocketed ? 'free-ball' : 'play', currentPlayer: (1 - me) as 0 | 1,
+      message: foulStreaks[me] === 2 ? `犯规!扣 1 分;玩家${me + 1}已连续两次犯规`
+        : cuePocketed ? '犯规!扣 1 分,对方开球线后自由球' : '犯规!扣 1 分,换对方击球'
     }
   }
+  foulStreaks[me] = 0
 
   // 叫球叫袋:进球匹配声明(球 id + 袋口)→ 每球 +1 分继续击球;
   // 不匹配(进错袋/蒙进非声明球)= Loss of turn:换人、不犯规,
-  // 进袋球摆回置球点(评审修订——标准规则未按声明进球摆回;重摆已触发时随重摆回台)
+  // 未按声明进球全部摆回置球点，不计分。
   if (pocketedOthers.length > 0) {
     if (called === null) {
       // 规则层防御:play 阶段未声明目标球(UI 禁止此情况)→ Loss of turn
       return {
         ...state,
         pocketed: needsRerack ? pocketed : state.pocketed,
-        scores, spotPending: needsRerack ? spotPending : [...spotPending, ...pocketedOthers],
+        scores, foulStreaks, spotPending: needsRerack ? spotPending : [...spotPending, ...pocketedOthers],
         needsRerack, breakBallId, phase: 'play',
         currentPlayer: (1 - me) as 0 | 1, message: '未声明目标球,换对方击球'
       }
     }
-    const ballOk = pocketedOthers.every((id) => id === called.ballId)
+    // 14.1 只核验声明球是否进入声明袋；同杆附带进球同样有效并计分。
+    const ballOk = pocketedOthers.includes(called.ballId)
     // 袋口核验:outcome 未携带 pocketedPockets 时不额外校验(规则层测试可省略;
     // 物理层 GameCanvas 始终携带袋口信息,生产路径袋口始终核验)
     const pocketOk = o.pocketedPockets === undefined || o.pocketedPockets[called.ballId] === called.pocket
     if (ballOk && pocketOk) {
+      acceptLegalPots()
       scores[me] += pocketedOthers.length
-      // 胜负与重摆独立:先判重摆——本杆同时达 150 与触发重摆时重摆优先(重摆后下杆 ≥150 判胜)
-      if (scores[me] >= state.target && !needsRerack) {
-        return { ...state, pocketed, scores, spotPending, needsRerack, breakBallId, phase: 'game-over', winner: me, message: '达到 150 分,获胜!' }
+      // 先到目标分立即获胜。若本杆恰好同时触发第 14 球重摆，终局优先，不再做无意义重摆；
+      // pocketed 保留真实终局台面，避免 UI 在结束画面错误显示全部球已回台。
+      if (scores[me] >= state.target) {
+        return {
+          ...state,
+          pocketed: [...state.pocketed, ...pocketedOthers],
+          scores, foulStreaks,
+          spotPending: [],
+          needsRerack: false,
+          breakBallId: null,
+          phase: 'game-over', winner: me, message: `达到 ${state.target} 分,获胜!`
+        }
       }
-      return { ...state, pocketed, scores, spotPending, needsRerack, breakBallId, phase: 'play', message: '进球,继续击球' }
+      return { ...state, pocketed, scores, foulStreaks, spotPending, needsRerack, breakBallId, phase: 'play', message: '进球,继续击球' }
     }
-    // 未按声明进球 = Loss of turn:进袋球摆回置球点(重摆已触发则随重摆回台)
+    // 未按声明进球 = Loss of turn：进袋球摆回，且不得触发第 14 球重摆。
     return {
       ...state,
       pocketed: needsRerack ? pocketed : state.pocketed,
-      scores, spotPending: needsRerack ? spotPending : [...spotPending, ...pocketedOthers],
+      scores, foulStreaks, spotPending: needsRerack ? spotPending : [...spotPending, ...pocketedOthers],
       needsRerack, breakBallId, phase: 'play',
       currentPlayer: (1 - me) as 0 | 1, message: '未按声明进球,换对方击球'
     }
@@ -158,9 +201,19 @@ export function applyShot(state: StraightState, o: ShotOutcome): StraightState {
 
   // 无进球:触球后碰库则合法换人;未碰库的犯规已在上方处理
   return {
-    ...state, pocketed, scores, spotPending, needsRerack, breakBallId, phase: 'play',
+    ...state, pocketed, scores, foulStreaks, spotPending, needsRerack, breakBallId, phase: 'play',
     currentPlayer: (1 - me) as 0 | 1, message: '换对方击球'
   }
+}
+
+export function resolveBreakChoice(state: StraightState, replay: boolean): StraightState {
+  if (!state.breakChoicePending) return state
+  if (replay) {
+    return { ...state, breakChoicePending: false, currentPlayer: state.breakFoulPlayer, phase: 'break',
+      spotPending: [], called: null, message: `玩家${state.breakFoulPlayer + 1}重新开球` }
+  }
+  return { ...state, breakChoicePending: false, called: null,
+    message: `玩家${state.currentPlayer + 1}接受当前台面` }
 }
 
 export function confirmCuePlaced(state: StraightState): StraightState {
@@ -177,7 +230,7 @@ export function ballStyle(id: number): BallAppearance {
   return { base: hexRgb(BALL_COLOR[id]), stripe, badge: id !== 0 }
 }
 
-// 摆放约束:14.1 白球进袋与普通犯规同为 D 区(开球线后),无任意位置自由球;
+// 摆放约束:14.1 只有白球进袋才进入手中球阶段，并限制在开球线后；
 // free-ball 优先于 break 判断——开球洗袋犯规后 phase 为 'free-ball' 同样返回开球线后
 export function placeCueConstraint(state: StraightState): 'behind-head-string' | 'free' {
   if (state.phase === 'free-ball') return 'behind-head-string'

@@ -19,6 +19,7 @@ export interface MatchStats {
   breakPottedCount: number         // 开球直接进球总数（8 号重摆计 1）
   maxShotPots: [number, number]    // 双方各自单杆最大进球数
   potShots: [number, number]       // 双方各自进球杆数（每杆有己方球入袋计 1）
+  pottedCounts: [number, number]   // 双方实际击入目标球总数（跨重摆玩法也不丢失）
   eightPocketIdx: number           // 8 号进袋口索引（table.pockets 下标），未进为 -1
   eightViaRail: boolean            // 8 号进袋前本杆碰过库（翻袋判定）
   eightRailCount: number           // 8 号进袋前本杆碰库次数（多库反弹判定）
@@ -41,6 +42,7 @@ export function emptyMatchStats(): MatchStats {
     breakPottedCount: 0,
     maxShotPots: [0, 0],
     potShots: [0, 0],
+    pottedCounts: [0, 0],
     eightPocketIdx: -1,
     eightViaRail: false,
     eightRailCount: 0,
@@ -57,8 +59,17 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
   const opp = (1 - me) as 0 | 1
   stats.shots[me]++
 
-  const foul = next.phase === 'free-ball' && prev.phase !== 'free-ball'
-  const myPotted = Math.max(0, next.pocketed.length - prev.pocketed.length)
+  const orderedThirdFoul = next.phase === 'game-over' && next.winner === opp &&
+    ((next.rule === 'nineball' && next.foulStreaks[me] >= 3) ||
+      (next.rule === 'tenball' && next.foulStreaks[me] >= 3))
+  const foul = next.phase === 'free-ball' && prev.phase !== 'free-ball' || orderedThirdFoul ||
+    ((prev.rule === 'straight' || prev.rule === 'onepocket') && next.scores[me] < prev.scores[me]) ||
+    (prev.rule === 'snooker' && next.scores[opp] > prev.scores[opp] && next.scores[me] === prev.scores[me])
+  const statePotted = Math.max(0, next.pocketed.length - prev.pocketed.length)
+  // outcome 能覆盖彩球复位、14.1 重摆等“物理进球但 pocketed 净增为 0”的玩法；
+  // 犯规杆进袋不计作有效进球。旧调用方未传 outcome 时仍以状态差兼容。
+  const myPotted = foul ? 0 : (outcome?.pocketedIds.filter((id) => id !== 0).length ?? statePotted)
+  stats.pottedCounts[me] += myPotted
 
   // 单杆得分（含连杆奖）与进球杆数
   stats.bestShotScore[me] = Math.max(stats.bestShotScore[me], next.scores[me] - prev.scores[me])
@@ -83,24 +94,29 @@ export function accumulateMatchStats(stats: MatchStats, prev: GameState, next: G
     }
   }
 
-  // 开球事件：break 阶段结束的那一杆。8 号进袋重摆时 pocketed 不更新（myPotted=0），
-  // 但 8 号确实入袋——needsRerack 即视为开球进球 + 开球绝杀。
+  // 开球事件：break 阶段结束的那一杆。8 号进袋后先等待选手选择复位或重摆，
+  // 因此不能再只依赖 needsRerack，优先以物理击球事件识别。
   // 开球绝杀仅八球局判定（十球开球进 10 号重摆是 10 号不是 8 号,不误解锁"开球绝杀"）
   if (prev.phase === 'break') {
-    if (myPotted > 0 || next.needsRerack) stats.breakPotted = true
-    if (next.needsRerack && next.rule === 'eightball') stats.breakEight = true
-    stats.breakPottedCount += myPotted + (next.needsRerack ? 1 : 0)
+    const outcomePots = outcome?.pocketedIds.filter((id) => id !== 0).length
+    const eightChoice = next.rule === 'eightball' && next.breakChoicePending
+    const breakPots = outcomePots ?? (myPotted + (next.needsRerack || eightChoice ? 1 : 0))
+    if (breakPots > 0) stats.breakPotted = true
+    if (next.rule === 'eightball' && (outcome?.pocketedIds.includes(8) || next.needsRerack || next.breakChoicePending)) stats.breakEight = true
+    stats.breakPottedCount += breakPots
   }
 
   if (foul) {
     stats.fouls[me]++
     stats.potRun[me] = 0
   } else if (myPotted > 0) {
-    // 上一杆为得分杆（streak>0）则延续连击，否则新起点
-    // 非八球无 streak 字段（九球连杆语义阶段 7 随规则统计接入），按 0 处理
-    const prevStreak = prev.rule === 'eightball' ? prev.streak : 0
-    stats.potRun[me] = prevStreak > 0 ? stats.potRun[me] + myPotted : myPotted
+    // potRun 自身就是跨杆累计状态，不能依赖八球专属 streak；否则九球、十球、
+    // 斯诺克、14.1 与一袋球每次续杆都会被误重置为“本杆进球数”。
+    stats.potRun[me] += myPotted
     stats.maxPotRun[me] = Math.max(stats.maxPotRun[me], stats.potRun[me])
+    // 本杆虽有球入袋但规则要求换手（如一袋球打进对方袋）时，最大值已经记录，
+    // 当前连续得分杆必须立即终止，避免该玩家下次上场接续旧 run。
+    if (next.phase !== 'game-over' && next.currentPlayer !== me) stats.potRun[me] = 0
   } else {
     stats.potRun[me] = 0
   }
@@ -169,12 +185,15 @@ export function buildMatchRecord(
   onlineRole?: 'host' | 'guest'
 ): MatchRecord {
   const pocketedCounts: [number, number] = [0, 0]
-  for (const id of state.pocketed) {
-    // 非八球无归属信息（pocketed 为公共列表），按组归口统计阶段 7+ 随规则接入
-    if (state.rule !== 'eightball') continue
-    const g = ballGroup(id)
-    if (state.groups[0] === g) pocketedCounts[0]++
-    else if (state.groups[1] === g) pocketedCounts[1]++
+  if (state.rule === 'eightball') {
+    for (const id of state.pocketed) {
+      const g = ballGroup(id)
+      if (state.groups[0] === g) pocketedCounts[0]++
+      else if (state.groups[1] === g) pocketedCounts[1]++
+    }
+  } else {
+    pocketedCounts[0] = stats.pottedCounts[0]
+    pocketedCounts[1] = stats.pottedCounts[1]
   }
   return {
     rule: state.rule,

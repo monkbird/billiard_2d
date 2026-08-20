@@ -9,12 +9,15 @@ import type { Settings } from './components/Menu'
 import { DEFAULT_SETTINGS } from './game/settings'
 import { SoundFX } from './game/audio/sound'
 import { createSimulation, placeBall, placeCueBall, shoot } from './game/physics/engine'
-import { createTable, FOOT_POCKET_INDICES } from './game/table'
+import { createTable } from './game/table'
 import { RULES, isRegisteredRule } from './game/rules'
 import type { RegisteredRule, RuleModule } from './game/rules'
 import { SN_D_RADIUS } from './game/physics/constants'
-import { rerackStraight } from './game/rules/straight'
+import { rerackStraight, resolveBreakChoice } from './game/rules/straight'
 import { pickPocket } from './game/rules/onepocket'
+import { declarePushOut as declareNinePushOut, resolveChoice as resolveNineChoice } from './game/rules/nineball'
+import { declarePushOut as declareTenPushOut, resolveChoice as resolveTenChoice } from './game/rules/tenball'
+import { resolveBreakEightChoice } from './game/rules/eightball'
 import { BLACK, SPOT_POS, VALUE, availableColorIds, computeSnookered, spotTargetPos } from './game/rules/snooker'
 import type { SnookerState } from './game/rules/snooker'
 import type { Ball } from './game/types'
@@ -29,6 +32,7 @@ import { NetConn } from './game/net/netConn'
 import type { NetStatus } from './game/net/netConn'
 import type { PeerMsg } from './game/net/protocol'
 import type { Vec2 } from './game/physics/vec'
+import { vDist, vLen } from './game/physics/vec'
 import type { Simulation } from './game/physics/engine'
 
 const table = createTable()
@@ -128,7 +132,11 @@ export default function App() {
     // 新 sim 的 shotActive=true 由引擎空闲自停处理（GameCanvas 首帧即停），无需手动复位
     statsRef.current = emptyMatchStats()
     recordedRef.current = false
-    setGameState(RULES[rule].createGame(settings.mode))
+    currentShotCallRef.current = null
+    preShotSnapshotRef.current = null
+    const initial = RULES[rule].createGame(settings.mode)
+    gameStateRef.current = initial
+    setGameState(initial)
   }, [settings.mode, rule])
 
   const startGame = (s: Settings) => {
@@ -139,12 +147,24 @@ export default function App() {
     simRef.current = createSimulation(RULES[r].rackBalls(table), table)
     statsRef.current = emptyMatchStats()
     recordedRef.current = false
+    currentShotCallRef.current = null
+    preShotSnapshotRef.current = null
     setScreen('game')
   }
 
   // 对局层消息：host 权威（远端击球输入直接驱动本地物理 + 广播 state），guest 乐观（本地直接执行）
   const handlePeerMsg = useCallback((m: PeerMsg) => {
     if (m.type === 'shot') {
+      // 只有 host 接受 guest 的击球输入；同时核验回合和阶段，避免延迟包/越权包
+      // 在 host 回合或待处置阶段清空正在进行的一杆事件。
+      const authoritative = onlineRef.current?.role === 'host'
+      const current = gameStateRef.current
+      if (!authoritative || current.currentPlayer !== 1 || current.phase === 'game-over' ||
+          current.phase === 'pick-pocket' || current.phase === 'free-ball' || current.needsRerack ||
+          ((current.rule === 'nineball' || current.rule === 'tenball') && current.choicePending) ||
+          (current.rule === 'straight' && current.breakChoicePending) ||
+          (current.rule === 'eightball' && current.breakChoicePending) ||
+          (current.rule === 'snooker' && current.missPending) || vLen(m.dir) < 1e-9) return
       // host 权威：远端击球输入直接驱动本地物理
       // 守卫：本地 sim 尚有飞行中的球时拒绝注入——shoot 会清空 events，
       // 失步 guest 的击球会吞掉飞行中这杆的进袋记录、导致 host 结算缺袋
@@ -152,29 +172,65 @@ export default function App() {
       // 十球/14.1 叫袋：guest 击球消息携带 call，host 在 shoot 前写入 currentShotCallRef——
       // 物理 settle 回调 onShotResolved 从 ref 读取声明，与 React 异步批量调度解耦
       // （setState 同步会读到旧 called，误判 Loss of turn）
-      if (m.call) currentShotCallRef.current = m.call
+      if ((current.rule === 'tenball' || current.rule === 'straight') && current.phase === 'play' &&
+          !(current.rule === 'tenball' && current.pushOutActive)) {
+        const callable = current.rule === 'tenball'
+          ? m.call !== null && m.call !== undefined && m.call.ballId >= 1 && m.call.ballId <= 10 && !current.pocketed.includes(m.call.ballId)
+          : m.call !== null && m.call !== undefined && ruleModule(current.rule).legalTargets(current).includes(m.call.ballId)
+        if (!m.call || m.call.pocket < 0 || m.call.pocket >= table.pockets.length || !callable) return
+      }
+      if (current.rule === 'eightball' && current.phase === 'play' &&
+          (!m.call || !ruleModule(current.rule).legalTargets(current).includes(m.call.ballId) ||
+            m.call.pocket < 0 || m.call.pocket >= table.pockets.length)) return
+      if (current.rule === 'straight' && current.phase === 'break' && m.call &&
+          !ruleModule(current.rule).legalTargets(current).includes(m.call.ballId)) return
+      currentShotCallRef.current = m.call ?? null
       snapshotBalls()
       shoot(simRef.current!, m.dir, m.power, m.tip)
     } else if (m.type === 'pick-pocket') {
       // 一袋球选袋：guest 已本地乐观应用（onPickPocket 同步发送），host 权威侧同样应用，
       // 保证双方 gameState 一致（防失步/注入——仅 host 处理）
       if (onlineRef.current?.role !== 'host') return
-      setGameState((prev) => prev.rule === 'onepocket' ? pickPocket(prev as never, m.pocketIndex) as GameState : prev)
+      setGameState((prev) => prev.rule === 'onepocket' && prev.currentPlayer === 1
+        ? pickPocket(prev as never, m.pocketIndex) as GameState : prev)
     } else if (m.type === 'free-ball') {
       // 斯诺克自由球指定（评审修订）：犯规被斯诺克后 freeBallPending 待玩家指定——
       // guest 指定后同步 host（host 权威结算 applyShot 必须用对 designation）
-      if (onlineRef.current?.role !== 'host') return
-      setGameState((prev) => (prev.rule === 'snooker'
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1) return
+      setGameState((prev) => (prev.rule === 'snooker' && (prev.freeBallPending || prev.freeBall !== null) &&
+        availableColorIds(prev).includes(m.ballId) && !(prev.redsLeft === 0 && prev.colorOn === m.ballId)
         ? { ...prev, freeBall: m.ballId, freeBallPending: false }
         : prev))
     } else if (m.type === 'color-on') {
       // 斯诺克红后彩球目标改选：guest 改选后同步 host（红球阶段 colorOn 非空即红后彩球杆）
-      if (onlineRef.current?.role !== 'host') return
-      setGameState((prev) => (prev.rule === 'snooker' && prev.redsLeft > 0 ? { ...prev, colorOn: m.ballId } : prev))
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1) return
+      setGameState((prev) => (prev.rule === 'snooker' && prev.redsLeft > 0 && prev.colorOn !== null &&
+        availableColorIds(prev).includes(m.ballId) ? { ...prev, colorOn: m.ballId } : prev))
+    } else if (m.type === 'declare-push-out') {
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1) return
+      setGameState((prev) => prev.rule === 'nineball' ? declareNinePushOut(prev)
+        : prev.rule === 'tenball' ? declareTenPushOut(prev) : prev)
+    } else if (m.type === 'choice-accept' || m.type === 'choice-pass') {
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1) return
+      const passBack = m.type === 'choice-pass'
+      setGameState((prev) => prev.rule === 'nineball' ? resolveNineChoice(prev, passBack)
+        : prev.rule === 'tenball' ? resolveTenChoice(prev, passBack) : prev)
+    } else if (m.type === 'break-accept' || m.type === 'break-replay') {
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1 || gameStateRef.current.rule !== 'straight') return
+      const replay = m.type === 'break-replay'
+      if (replay && preShotSnapshotRef.current) {
+        simRef.current!.balls = preShotSnapshotRef.current
+        simRef.current!.shotActive = false
+        simRef.current!.events = []
+      }
+      setGameState((prev) => prev.rule === 'straight' ? resolveBreakChoice(prev, replay) : prev)
+    } else if (m.type === 'break-eight-spot' || m.type === 'break-eight-rerack') {
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1 || gameStateRef.current.rule !== 'eightball') return
+      setGameState((prev) => prev.rule === 'eightball' ? resolveBreakEightChoice(prev, m.type === 'break-eight-rerack') : prev)
     } else if (m.type === 'miss-rerack' || m.type === 'miss-accept') {
       // 斯诺克 miss 处置：guest 决策后 host 权威执行——重摆恢复击球前快照并换回犯规者，
       // 原位继续则仅清标记；执行后广播 state（ball 位置随全量广播同步）
-      if (onlineRef.current?.role !== 'host') return
+      if (onlineRef.current?.role !== 'host' || gameStateRef.current.currentPlayer !== 1) return
       const rerack = m.type === 'miss-rerack'
       if (rerack && preShotSnapshotRef.current) {
         simRef.current!.balls = preShotSnapshotRef.current
@@ -189,7 +245,15 @@ export default function App() {
         message: rerack ? '重摆完成,犯规方重新击球' : '犯规已接受,继续击球'
       } : prev)
     } else if (m.type === 'place-cue') {
-      placeCueBall(simRef.current!, m.pos, 'free')
+      if (onlineRef.current?.role !== 'host') return
+      const current = gameStateRef.current
+      if (current.currentPlayer !== 1 || (current.phase !== 'break' && current.phase !== 'free-ball')) return
+      if ((current.rule === 'eightball' && current.breakChoicePending) ||
+          (current.rule === 'straight' && current.breakChoicePending) ||
+          ((current.rule === 'nineball' || current.rule === 'tenball') && current.choicePending) ||
+          (current.rule === 'snooker' && current.missPending)) return
+      const constraint = ruleModule(current.rule).placeCueConstraint(current)
+      if (!placeCueBall(simRef.current!, m.pos, constraint)) return
       setGameState((prev) => ruleModule(prev.rule).confirmCuePlaced?.(prev) ?? prev)
     } else if (m.type === 'hello') {
       // 仅 host 处理 hello（服务器在 join 成功时只向 host 通知；guest 收到 host 的 hello 应忽略，
@@ -198,7 +262,7 @@ export default function App() {
       // 重连成功：复位 peerLeft 解除 host 输入锁（否则双方永久互等）
       setOnline((o) => o && { ...o, peerLeft: false })
       // 重发权威状态恢复对局
-      onlineRef.current?.net.sendPeer({
+      onlineRef.current.net.sendPeer({
         type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
       })
     } else if (m.type === 'restart') {
@@ -210,13 +274,19 @@ export default function App() {
       simRef.current = createSimulation(RULES[rr].rackBalls(table), table)
       statsRef.current = emptyMatchStats()
       recordedRef.current = false
+      currentShotCallRef.current = null
+      preShotSnapshotRef.current = null
       setGameState(RULES[rr].createGame('online'))
       // setState 经 React 异步生效，gameStateRef 此刻仍是旧状态；
       // 显式构造同源初始 state，保证广播内容与本地重开一致
       gameStateRef.current = RULES[rr].createGame('online')
-      onlineRef.current?.net.sendPeer({
-        type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
-      })
+      // 只有 host 广播权威状态。guest 收到 host 的 restart 后若反向发送 state，
+      // 虽然 host 会忽略，但会制造无意义竞态与额外流量。
+      if (onlineRef.current?.role === 'host') {
+        onlineRef.current.net.sendPeer({
+          type: 'state', balls: simRef.current!.balls, gameState: gameStateRef.current
+        })
+      }
     } else if (m.type === 'leave') {
       // 对端退出：先停本端网络再退出，避免残留 socket/重连定时器
       onlineRef.current?.net.stop()
@@ -242,14 +312,17 @@ export default function App() {
         simRef.current = createSimulation(RULES[rr].rackBalls(table), table)
       },
       onState: (s) => {
+        // state 只能由 host 发给 guest；host 收到 guest 伪造的 state 必须忽略，保持权威模型。
+        if (role !== 'guest') return
         // 自由球摆放锁定（评审修正 #21）：guest 在自己回合的自由球阶段拖动白球时，
         // 跳过 balls[0] 位置覆盖——host 旧广播会把拖动中的白球拉回进袋原点抖动；
         // 其余球照常同步。玩家 confirm 后 place-cue 由 host 权威置位，
         // 下一轮广播（阶段离开 free-ball）即携带权威位置，锁自动解除
         const guestPlacing = role === 'guest' && s.gameState.phase === 'free-ball' && s.gameState.currentPlayer === 1
         // host 权威状态覆盖本地
-        simRef.current!.balls = s.balls.map((b, i) => guestPlacing && i === 0
-          ? simRef.current!.balls[0]
+        const localCue = simRef.current!.balls.find((b) => b.id === 0)
+        simRef.current!.balls = s.balls.map((b) => guestPlacing && b.id === 0 && localCue
+          ? localCue
           : { ...b, pos: { ...b.pos }, vel: { ...b.vel } })
         // 复位本地 sim 运行状态：state 到达即对局已收敛。不清 shotActive 的话，guest 乐观模拟
         // 的半程 events 会在停稳后触发虚假 onShotResolved，对已含 host 结算的 gameState 二次 applyShot
@@ -279,6 +352,10 @@ export default function App() {
     setSettings((s) => ({ ...s, mode: 'online', rule: r }))
     setGameState(RULES[r].createGame('online'))
     simRef.current = createSimulation(RULES[r].rackBalls(table), table)
+    statsRef.current = emptyMatchStats()
+    recordedRef.current = false
+    currentShotCallRef.current = null
+    preShotSnapshotRef.current = null
     setScreen('game')
   }, [handlePeerMsg, rule])
 
@@ -294,12 +371,24 @@ export default function App() {
     // 斯诺克被斯诺克判定（评审修订）：犯规后白球停稳，App 层用物理球位计算
     // "白球到所有合法目标的直线是否被挡"——规则层纯状态机无几何能力，经 outcome 传入
     const snookered = prev.rule === 'snooker'
-      ? computeSnookered(simRef.current!.balls, prev as SnookerState)
+      ? (() => {
+          const s = prev as SnookerState
+          const redsAfter = Math.max(0, s.redsLeft - outcome.pocketedIds.filter((id) => id >= 1 && id <= 15).length)
+          // 自由球判定针对犯规后的下一位选手：红球尚在时 ball-on 必定回到红球；
+          // 犯规打进最后一红则下一目标为黄球，不能沿用犯规者击球前的 colorOn。
+          const incoming = {
+            ...s,
+            redsLeft: redsAfter,
+            colorOn: redsAfter > 0 || (s.redsLeft > 0 && redsAfter === 0) ? null : s.colorOn,
+            freeBall: null
+          }
+          return computeSnookered(simRef.current!.balls, incoming)
+        })()
       : undefined
     const next = ruleModule(prev.rule).applyShot(prev, {
       ...outcome,
       snookered,
-      called: prev.rule === 'tenball' || prev.rule === 'straight' ? call ?? undefined : undefined
+      called: prev.rule === 'eightball' || prev.rule === 'tenball' || prev.rule === 'straight' ? call ?? undefined : undefined
     })
     accumulateMatchStats(statsRef.current, prev, next, outcome)
     gameStateRef.current = next
@@ -308,16 +397,12 @@ export default function App() {
     // 若 ref 仍是旧的 next（含 called），spotPending effect 的真守卫
     // "gameStateRef.current !== snapshot" 会永远拦截 → 十球/14.1 未按声明/犯规进袋球
     // 永不摆回（只在 HUD 显示进袋、桌面无球）。ref 与渲染 state 保持一致即可通过守卫
-    if ((next.rule === 'tenball' || next.rule === 'straight') && next.phase !== 'game-over') {
+    if ((next.rule === 'eightball' || next.rule === 'tenball' || next.rule === 'straight') && next.phase !== 'game-over') {
       const cleared = { ...next, called: null }
       gameStateRef.current = cleared
       setGameState(cleared)
     } else {
       setGameState(next)
-    }
-    // host 权威：每次结算后广播权威状态（含 game-over），guest 覆盖本地乐观模拟结果
-    if (onlineRef.current?.role === 'host' && onlineRef.current.net) {
-      onlineRef.current.net.sendPeer({ type: 'state', balls: simRef.current!.balls, gameState: next })
     }
   }, [])
 
@@ -346,10 +431,10 @@ export default function App() {
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'place-cue', pos })
   }, [])
 
-  // 袋口声明回调（十球 play 阶段 GameCanvas 点击袋口触发）：写入 gameState.called 驱动
+  // 袋口声明回调（十球/14.1 先选球再选袋）：写入 gameState.called 驱动
   // 输入守卫与 HUD 显示；本杆结算携带走 currentShotCallRef（onFire 捕获），此处的 state 仅 UI 用
   const onCallShot = useCallback((call: { ballId: number; pocket: number } | null) => {
-    setGameState((prev) => (prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: call } : prev)
+    setGameState((prev) => (prev.rule === 'eightball' || prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: call } : prev)
   }, [])
 
   // 选袋回调（一袋球 pick-pocket 阶段 GameCanvas 袋口点击触发）：规则层 pickPocket 处理
@@ -364,15 +449,45 @@ export default function App() {
   // 玩家点击 HUD 色块 → 写入 freeBall 并清 pending。仅写本端 state；
   // 联机 guest 追加 sendPeer 通知 host（host 权威结算用对 designation）
   const onSetFreeBall = useCallback((id: number) => {
-    setGameState((prev) => (prev.rule === 'snooker' ? { ...prev, freeBall: id, freeBallPending: false } : prev))
+    setGameState((prev) => (prev.rule === 'snooker' && (prev.freeBallPending || prev.freeBall !== null) &&
+      availableColorIds(prev).includes(id) && !(prev.redsLeft === 0 && prev.colorOn === id)
+      ? { ...prev, freeBall: id, freeBallPending: false } : prev))
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'free-ball', ballId: id })
   }, [])
 
   // 红后彩球目标改选（斯诺克，评审修订）：进红后规则层默认选最高分在台彩球，
   // 玩家点击 HUD 色块改选（红球阶段 colorOn 非空即红后彩球杆）
   const onSetColorOn = useCallback((id: number) => {
-    setGameState((prev) => (prev.rule === 'snooker' && prev.redsLeft > 0 ? { ...prev, colorOn: id } : prev))
+    setGameState((prev) => (prev.rule === 'snooker' && prev.redsLeft > 0 && prev.colorOn !== null &&
+      availableColorIds(prev).includes(id) ? { ...prev, colorOn: id } : prev))
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'color-on', ballId: id })
+  }, [])
+
+  const onDeclarePushOut = useCallback(() => {
+    setGameState((prev) => prev.rule === 'nineball' ? declareNinePushOut(prev)
+      : prev.rule === 'tenball' ? declareTenPushOut(prev) : prev)
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'declare-push-out' })
+  }, [])
+
+  const orderedChoice = useCallback((passBack: boolean) => {
+    setGameState((prev) => prev.rule === 'nineball' ? resolveNineChoice(prev, passBack)
+      : prev.rule === 'tenball' ? resolveTenChoice(prev, passBack) : prev)
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: passBack ? 'choice-pass' : 'choice-accept' })
+  }, [])
+
+  const straightBreakChoice = useCallback((replay: boolean) => {
+    if (replay && preShotSnapshotRef.current) {
+      simRef.current!.balls = preShotSnapshotRef.current
+      simRef.current!.shotActive = false
+      simRef.current!.events = []
+    }
+    setGameState((prev) => prev.rule === 'straight' ? resolveBreakChoice(prev, replay) : prev)
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: replay ? 'break-replay' : 'break-accept' })
+  }, [])
+
+  const eightBreakChoice = useCallback((rerack: boolean) => {
+    setGameState((prev) => prev.rule === 'eightball' ? resolveBreakEightChoice(prev, rerack) : prev)
+    if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: rerack ? 'break-eight-rerack' : 'break-eight-spot' })
   }, [])
 
   // miss 处置（斯诺克，评审修订）：对方犯规判 miss 后由受害者选择——
@@ -400,7 +515,8 @@ export default function App() {
   // call 为击球瞬间的 UI 声明（GameCanvas 传入）：写入 currentShotCallRef 与 React 时序解耦，
   // 并随 shot 消息发送给 host（host 权威结算侧消费，Task 21 接线）
   const onFire = useCallback((dir: Vec2, power: number, tip?: { x: number; y: number }, call?: { ballId: number; pocket: number } | null) => {
-    if (call) currentShotCallRef.current = call
+    // 每一杆都覆盖声明；不能仅在 call 非空时写入，否则中途重开/取消声明后会沿用上一杆。
+    currentShotCallRef.current = call ?? null
     snapshotBalls()
     if (onlineRef.current?.role === 'guest') onlineRef.current.net.sendPeer({ type: 'shot', dir, power, tip, call })
   }, [])
@@ -428,13 +544,15 @@ export default function App() {
     }
     const sim = simRef.current! // 挂载首帧即初始化，重摆触发时恒非空
     if (gameState.rule === 'straight') {
-      rerackStraight(sim, table, gameState.breakBallId)
+      if (gameState.fullRerack) simRef.current = createSimulation(RULES.straight.rackBalls(table), table)
+      else rerackStraight(sim, table, gameState.breakBallId)
     } else {
       // 八球/十球开球重摆：整局重建（对局内 rule 恒为已登记，isRegisteredRule 兼作类型守卫）
       const r = gameState.rule
       simRef.current = createSimulation(RULES[isRegisteredRule(r) ? r : 'eightball'].rackBalls(table), table)
     }
-    setGameState((s) => ({ ...s, needsRerack: false, message: '重摆完成,请重新击球' }))
+    setGameState((s) => ({ ...s, needsRerack: false,
+      ...(s.rule === 'straight' ? { fullRerack: false } : {}), message: '重摆完成,请重新击球' }))
   }, [gameState.needsRerack])
 
   // spotFromPocket 复位（一袋球犯规拿球，效果同 needsRerack effect）：
@@ -471,9 +589,8 @@ export default function App() {
     // 依赖数组内无法用规则判别窄化（body 内已守卫），故在三元中取 onepocket 专属字段
   }, [gameState.rule === 'onepocket' ? gameState.spotFromPocket : undefined])
 
-  // spotPending 复位（斯诺克开球/犯规杆彩球摆回点位；一袋球开球进球/犯规杆进球摆回 footSpot；
-  // 十球未按声明/犯规进袋球与 14.1 犯规进袋球摆回置球点——评审修订:未按声明的球不再留袋,
-  // 10 号摆回防顺序推进到 10 时台面已空的死锁;犯规进袋球摆回防台面球永久流失)
+  // spotPending 复位：斯诺克彩球、一袋球中立袋/犯规杆进球、九球 9 号、十球 10 号，
+  // 以及 14.1 未按声明或犯规杆进球。九/十球的普通目标球按规则保持落袋。
   // 与斯诺克加赛黑球（replayBlack）物理复位：
   // 规则层在结算时只标记（本杆进袋球写入 spotPending、平局黑球置 replayBlack），
   // App 负责物理复位——斯诺克按彩球分值降序 + spotTargetPos 优先权（评审修正 #13/#12），
@@ -485,7 +602,9 @@ export default function App() {
     if (onlineRef.current?.role === 'guest') return
     if (gameState.rule !== 'snooker' && gameState.rule !== 'onepocket' &&
         gameState.rule !== 'tenball' && gameState.rule !== 'straight' &&
-        gameState.rule !== 'nineball') return
+        gameState.rule !== 'nineball' && gameState.rule !== 'eightball') return
+    if (gameState.rule === 'straight' && gameState.breakChoicePending) return
+    if (gameState.rule === 'eightball' && gameState.breakChoicePending) return
     const snapshot = gameState
     if (gameStateRef.current !== snapshot) return
     const sim = simRef.current!
@@ -503,7 +622,14 @@ export default function App() {
       // 白球停在点位时，复位自动找下一顺位，否则 placeBall 重叠拒绝 → 彩球永久消失。
       // 待复位彩球此刻 inPlay=false（已进袋），不入 occupied——自身点位视为空（Task 17 报告 #2）
       const occupied: Record<number, boolean> = {}
-      for (const b of sim.balls) if (b.inPlay) occupied[b.id] = true
+      const rebuildOccupancy = () => {
+        for (const key of Object.keys(SPOT_POS)) {
+          const colorId = Number(key)
+          const spot = SPOT_POS[colorId]
+          occupied[colorId] = sim.balls.some((b) => b.inPlay && vDist(b.pos, spot) < b.radius + table.ballRadius)
+        }
+      }
+      rebuildOccupancy()
       // 抢点竞态（评审修正 #13）：斯诺克按彩球分值降序复位（黑→粉→…→黄），
       // 否则低分彩球可能先占掉高分彩球点位把黑球挤走
       const pending = [...gameState.spotPending].sort((a, b) => (VALUE[b] ?? 0) - (VALUE[a] ?? 0))
@@ -512,33 +638,39 @@ export default function App() {
         // 修复：spotTargetPos 只感知彩球点位+白球，无法感知红球位置——红球散开后
         // 可能停在目标点位，placeBall 重叠拒绝导致彩球（如黑球）无法摆回而永久消失。
         // placeNear 以目标位为中心螺旋兜底找最近空位，保证彩球一定回台
-        if (placeNear(sim, id, target)) occupied[id] = true
+        if (placeNear(sim, id, target)) rebuildOccupancy()
       }
     } else {
-      // 一袋球 footSpot(被占则最近空位)、九球/十球(犯规/未按声明进袋球)与 14.1(犯规/未按声明
-      // 进袋球)复位置球点——评审修订:未按声明/犯规进袋球一律摆回,不留袋
-      // (十球 10 号摆回防顺序死锁;九球/14.1 防台面球永久流失)
+      // 非斯诺克玩法统一放到置球点附近；列表只包含各玩法真正需要复位的球。
       for (const id of gameState.spotPending) placeAtFootSpot(sim, id)
     }
     setGameState((prev) => (prev.rule === 'snooker' || prev.rule === 'onepocket' ||
-      prev.rule === 'tenball' || prev.rule === 'straight' || prev.rule === 'nineball'
+      prev.rule === 'tenball' || prev.rule === 'straight' || prev.rule === 'nineball' || prev.rule === 'eightball'
       ? { ...prev, spotPending: [] } : prev))
   }, [gameState])
+
+  // Host 只广播完成所有物理副作用后的稳定快照。结算产生 spotPending/重摆标记时先等待
+  // 上方 effects 完成球位复原并清标记，再发送最终 balls + gameState，避免 guest 永久失步。
+  useEffect(() => {
+    const o = onlineRef.current
+    if (o?.role !== 'host' || o.status !== 'connected' || simRef.current!.shotActive) return
+    const straightChoice = gameState.rule === 'straight' && gameState.breakChoicePending
+    const physicalPending = gameState.needsRerack ||
+      (gameState.rule === 'onepocket' && gameState.spotFromPocket) ||
+      ((gameState.rule === 'snooker' || gameState.rule === 'onepocket' || gameState.rule === 'nineball' || gameState.rule === 'eightball' ||
+        gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.spotPending.length > 0 && !straightChoice) ||
+      (gameState.rule === 'snooker' && gameState.replayBlack)
+    if (physicalPending) return
+    o.net.sendPeer({ type: 'state', balls: simRef.current!.balls, gameState })
+  }, [gameState, online?.status])
 
   // AI 回合：击球与自由球摆放
   // 花色未定（groups[1] === null）时 AI 按 'solid' 搜索线路——打进全色球即定花色，逻辑自洽
   useEffect(() => {
     if (screen !== 'game' || settings.mode !== 'ai') return
     if (gameState.phase === 'game-over') return
-    // 一袋球选袋：AI 自动选玩家 0 未选的 foot 端袋口（玩家 0 已选 → 剩唯一），
-    // 并拦截选袋阶段 AI 走常规击球分支（否则 AI 在 pick-pocket 出杆破坏对局）；
-    // 任务 19 可在此细化 AI 选袋策略
+    // 一袋球只由开球方选袋；对手自动取得另一底袋。选袋阶段禁止 AI 误出杆。
     if (gameState.phase === 'pick-pocket') {
-      if (gameState.rule === 'onepocket' && gameState.currentPlayer === 1 &&
-          gameState.pockets[0] !== null && gameState.pockets[1] === null) {
-        const remaining = FOOT_POCKET_INDICES.find((i) => i !== gameState.pockets[0])
-        if (remaining !== undefined) onPickPocket(remaining)
-      }
       return
     }
     const isAITurn = gameState.currentPlayer === 1
@@ -551,8 +683,25 @@ export default function App() {
     // 斯诺克自由球指定（评审修订）：AI 被斯诺克授自由球后自动指定最高分在台彩球，
     // 指定后 state 更新触发 effect 重跑，下一轮走正常击球（自由球杆）
     if (gameState.rule === 'snooker' && gameState.freeBallPending && gameState.currentPlayer === 1) {
-      const id = availableColorIds(gameState as SnookerState)[0]
+      const snState = gameState as SnookerState
+      const id = availableColorIds(snState).find((candidate) =>
+        !(snState.redsLeft === 0 && snState.colorOn === candidate))
       if (id !== undefined) onSetFreeBall(id)
+      return
+    }
+    if ((gameState.rule === 'nineball' || gameState.rule === 'tenball') && gameState.choicePending) {
+      // AI 默认接受当前台面自己击球；选择动作会触发状态更新并重新进入决策 effect。
+      orderedChoice(false)
+      return
+    }
+    if (gameState.rule === 'straight' && gameState.breakChoicePending) {
+      // AI 作为非开球方时要求犯规者重新开球。
+      straightBreakChoice(true)
+      return
+    }
+    if (gameState.rule === 'eightball' && gameState.breakChoicePending) {
+      // AI 默认选择复位 8 号并接受当前台面。
+      eightBreakChoice(false)
       return
     }
     const sim = simRef.current!
@@ -597,11 +746,11 @@ export default function App() {
           : chooseAIShot(cue.pos, sim.balls, table, gameState, settings.difficulty)
         // 十球/14.1 叫袋：AI 的 call 在 shoot 前写 ref——onShotResolved 从 ref 读取，
         // 不写则 AI 恒命中 called===null 防御分支，无法合法续杆/获胜（Task 10 important 指令）
-        if (shot.call) currentShotCallRef.current = shot.call
+        currentShotCallRef.current = shot.call ?? null
         snapshotBalls()
         shoot(sim, shot.dir, shot.power)
         // HUD 同步显示 AI 的叫袋声明（结算后 onShotResolved 会清空）
-        setGameState((prev) => (prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: shot.call ?? null } : prev)
+        setGameState((prev) => (prev.rule === 'eightball' || prev.rule === 'tenball' || prev.rule === 'straight') ? { ...prev, called: shot.call ?? null } : prev)
       }
     }, AI_THINK_MS[settings.difficulty])
     return () => clearTimeout(timer)
@@ -616,6 +765,9 @@ export default function App() {
   const inputEnabled =
     gameState.phase !== 'game-over' &&
     !gameState.needsRerack &&
+    !((gameState.rule === 'nineball' || gameState.rule === 'tenball') && gameState.choicePending) &&
+    !(gameState.rule === 'straight' && gameState.breakChoicePending) &&
+    !(gameState.rule === 'eightball' && gameState.breakChoicePending) &&
     !(gameState.rule === 'snooker' && gameState.missPending) && // miss 待受害者决策,双方禁击球
     onlineOk &&
     (settings.mode === 'pvp' ? myTurn : settings.mode === 'ai' ? gameState.currentPlayer === 0 : myTurn)
@@ -677,6 +829,13 @@ export default function App() {
         onSetColorOn={onSetColorOn}
         onMissAccept={() => missChoice(false)}
         onMissRerack={() => missChoice(true)}
+        onDeclarePushOut={onDeclarePushOut}
+        onChoiceAccept={() => orderedChoice(false)}
+        onChoicePass={() => orderedChoice(true)}
+        onBreakAccept={() => straightBreakChoice(false)}
+        onBreakReplay={() => straightBreakChoice(true)}
+        onEightSpot={() => eightBreakChoice(false)}
+        onEightRerack={() => eightBreakChoice(true)}
         onlineStatus={online ? { status: online.status, roomCode: online.net.roomCode, peerLeft: online.peerLeft } : undefined}
         isHost={isHost}
       />

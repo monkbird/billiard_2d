@@ -39,18 +39,26 @@ export interface ShotOutcome {
   pocketedPockets?: Record<number, number>
   railContactBallIds?: number[]
   railContactCounts?: Record<number, number>
+  // 九球三球开球规则：本杆运动期间球心曾越过开球线的目标球 id（不是只看停球位置）。
+  headStringCrossBallIds?: number[]
 }
 
 export type GameState = BaseGameState & (
-  | { rule: 'eightball'; groups: [BallGroup | null, BallGroup | null]; scores: [number, number]; streak: number }
-  | { rule: 'nineball';  scores: [number, number]; onBreak: boolean; spotPending: number[] }
+  | { rule: 'eightball'; groups: [BallGroup | null, BallGroup | null]; scores: [number, number]; streak: number;
+      called: { ballId: number; pocket: number } | null; breakChoicePending: boolean;
+      breakChoicePlayer: 0 | 1; breakCueBehindHead: boolean; spotPending: number[] }
+  | { rule: 'nineball';  scores: [number, number]; onBreak: boolean; spotPending: number[];
+      foulStreaks: [number, number]; pushOutAvailable: boolean; pushOutActive: boolean;
+      choicePending: boolean; choiceShooter: 0 | 1 }
   | { rule: 'tenball';   scores: [number, number]; called: { ballId: number; pocket: number } | null;
-      spotPending: number[] }
+      spotPending: number[]; foulStreaks: [number, number]; pushOutAvailable: boolean;
+      pushOutActive: boolean; choicePending: boolean; choiceShooter: 0 | 1 }
   | { rule: 'snooker';   scores: [number, number]; redsLeft: number; colorOn: number | null;
       freeBall: number | null; freeBallPending: boolean; spotPending: number[]; currentColorIdx: number;
       colorSeqActive: boolean; replayBlack: boolean; missPending: boolean; missFoulPlayer: 0 | 1 }
   | { rule: 'straight';  scores: [number, number]; target: number; breakBallId: number | null;
-      called: { ballId: number; pocket: number } | null; spotPending: number[] }
+      called: { ballId: number; pocket: number } | null; spotPending: number[]; foulStreaks: [number, number];
+      breakChoicePending: boolean; breakFoulPlayer: 0 | 1; fullRerack: boolean }
   | { rule: 'onepocket'; scores: [number, number]; pockets: [number | null, number | null];
       ballsToWin: [number, number]; pocketedBy: [number[], number[]]; spotFromPocket: boolean;
       spotPending: number[] /*开球进球/拿球复位的待摆回球*/ }

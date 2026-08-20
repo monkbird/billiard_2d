@@ -429,7 +429,7 @@ export function chooseAIShot(
       chosenBallId = pick.ballId
       // AI 叫袋（十球/14.1）：call 从进袋候选的最佳袋口得出；App 在 AI 回合 shoot 前
       // 写 currentShotCallRef——否则十球/14.1 AI 恒命中 called===null 防御分支无法续杆/获胜
-      if (rule === 'tenball' || rule === 'straight') {
+      if (rule === 'eightball' || rule === 'tenball' || rule === 'straight') {
         call = { ballId: pick.ballId, pocket: table.pockets.indexOf(pick.pocket) }
       }
     }

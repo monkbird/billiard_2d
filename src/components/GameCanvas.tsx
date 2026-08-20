@@ -435,6 +435,7 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   // 出杆动画：fire 时记录方向/力度/时刻/白球位置，loop 里按 STRIKE_MS 加速收杆后清除
   const cueAnimRef = useRef<{ dir: Vec2; power: number; t0: number; pos: Vec2; tip: { x: number; y: number } } | null>(null)
   const shotFiredRef = useRef(false)
+  const headStringCrossRef = useRef<Set<number>>(new Set())
   const enabledRef = useRef(enabled)
   // cueInHand/cueConstraint 经 ref 使用：不进 effect 依赖，避免摆放状态变化导致监听器重建
   const placingRef = useRef(false)
@@ -479,7 +480,7 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     // 声明同步：App 结算/重开后清空 called 时，本地声明引用同步清空（续杆需重新声明）。
     // selectedBallRef 只在 called 被清空（结算/换人后）时跟随清空——不能每次 render 都清，
     // 否则 14.1 选球后任何一次重渲染都会丢掉已选球
-    if (gameState.rule === 'tenball' || gameState.rule === 'straight') {
+    if (gameState.rule === 'eightball' || gameState.rule === 'tenball' || gameState.rule === 'straight') {
       if (localCallRef.current !== null && gameState.called === null) selectedBallRef.current = null
       localCallRef.current = gameState.called
     } else {
@@ -520,7 +521,8 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       }
       return null
     }
-    if ((g.rule !== 'tenball' && g.rule !== 'straight') || g.phase !== 'play') return null
+    const callPhase = g.phase === 'play' || (g.rule === 'straight' && g.phase === 'break')
+    if ((g.rule !== 'tenball' && g.rule !== 'straight') || !callPhase) return null
     for (let i = 0; i < sim.table.pockets.length; i++) {
       const pk = sim.table.pockets[i]
       if (vDist(p, pk.pos) < pk.radius + CALL_HOVER_PAD) return i
@@ -528,7 +530,7 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     return null
   }
 
-  // 点击球命中检测（14.1 声明目标球）：返回被点击的在台球 id（不含白球），未命中返回 null。
+  // 点击球命中检测（十球/14.1 声明目标球）：返回被点击的在台球 id（不含白球）。
   // 命中阈值 = 球半径 + 6px 容差，方便点击
   const ballIndexAt = (p: { x: number; y: number }): number | null => {
     for (const b of sim.balls) {
@@ -539,14 +541,19 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
   }
 
   // 袋口点击声明/改选/取消：
-  // - 十球：顺序制声明球恒为最小在台球（禁声明非合法球：蒙进 10 号可"提前消球"且不判胜，对局死锁）
-  // - 14.1：无顺序制，声明球 = 用户点击选中的目标球；未选球时点袋口不声明，提示先选球
+  // 十球的“必须先碰最小号”不等于“只能叫最小号”：组合球可叫任一在台目标球。
+  // 14.1 同样可叫任一在台球；二者都先点球、再点袋口。
   // 点击同袋取消，点其他袋改。
   const declarePocket = (pocketIndex: number) => {
     const g = gameStateRef.current
-    if (g.rule === 'straight' && g.phase === 'play') {
+    if ((g.rule === 'straight' && (g.phase === 'play' || g.phase === 'break')) ||
+        (g.rule === 'eightball' && g.phase === 'play') ||
+        (g.rule === 'tenball' && g.phase === 'play')) {
       const sel = selectedBallRef.current
-      if (sel === null || !RULES.straight.legalTargets(g).includes(sel)) {
+      const selectable = sel !== null && (g.rule === 'straight' ? RULES.straight.legalTargets(g).includes(sel)
+        : g.rule === 'eightball' ? RULES.eightball.legalTargets(g).includes(sel)
+          : sel >= 1 && sel <= 10 && !g.pocketed.includes(sel))
+      if (!selectable || sel === null) {
         showNotice('请先点击目标球，再点击袋口声明')
         return
       }
@@ -555,12 +562,7 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       onCallShot?.(next)
       return
     }
-    if (g.rule !== 'tenball') return
-    const target = RULES.tenball.legalTargets(g)[0] ?? null
-    if (target === null) return // 无合法目标（防御分支：对局应已结束）
-    const next = localCallRef.current?.pocket === pocketIndex ? null : { ballId: target, pocket: pocketIndex }
-    localCallRef.current = next
-    onCallShot?.(next)
+    return
   }
 
   // 统一预瞄线刷新：按当前 dir/power/tip 计算预测。tip 经 tipToSpin 转成击球瞬间初始 spin
@@ -597,8 +599,9 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
     // 叫球叫袋守卫（十球/14.1）：play 阶段未声明目标球+袋口禁击球（声明前的输入已放行，
     // 未声明出杆在这里拒绝；HUD 提示"请先声明"。break/自由球阶段免声明——开球非叫球）
     const gNow = gameStateRef.current
-    if ((gNow.rule === 'tenball' || gNow.rule === 'straight') && gNow.phase === 'play' && localCallRef.current === null) {
-      showNotice(gNow.rule === 'straight' ? '请先点击目标球，再点击袋口声明' : '请先点击袋口声明目标袋')
+    if ((gNow.rule === 'eightball' || gNow.rule === 'tenball' || gNow.rule === 'straight') && gNow.phase === 'play' &&
+        !(gNow.rule === 'tenball' && gNow.pushOutActive) && localCallRef.current === null) {
+      showNotice('请先点击目标球，再点击袋口声明')
       return
     }
     if (aim.power <= 0.1) {
@@ -658,12 +661,16 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       if (e.button !== 0) return
       if (sim.shotActive) return
       const p = toGame(e)
-      // 14.1 声明目标球：play 阶段点击任意在台球 → 选中为声明目标（点击同球取消）。
+      // 十球/14.1 声明目标球：点击任意可叫的在台球 → 选中为声明目标（点击同球取消）。
       // 挂在 enabled 门控下（App 已放行未声明时的输入）：AI 回合 enabled=false 天然挡住，
       // 未声明时 enabled=true 可点球选目标；"未声明禁击球"由 fire 拦截
-      if (gameStateRef.current.rule === 'straight' && gameStateRef.current.phase === 'play' && enabledRef.current) {
+      const clickState = gameStateRef.current
+      if (((clickState.rule === 'straight' && (clickState.phase === 'play' || clickState.phase === 'break')) ||
+          (clickState.rule === 'eightball' && clickState.phase === 'play') ||
+          (clickState.rule === 'tenball' && clickState.phase === 'play')) && enabledRef.current) {
         const ballId = ballIndexAt(p)
-        if (ballId !== null) {
+        if (ballId !== null && (clickState.rule !== 'tenball' || ballId <= 10) &&
+            (clickState.rule !== 'eightball' || RULES.eightball.legalTargets(clickState).includes(ballId))) {
           selectedBallRef.current = selectedBallRef.current === ballId ? null : ballId
           ballClickPendingRef.current = true
           return
@@ -825,11 +832,19 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       // 否则 onShotResolved 永不触发、回合永不流转。
       // 挂载时新建的空闲 sim（全静止）由引擎首帧自停：不标记待结算，
       // 否则开局空结算（firstContactId=null、无进球）会被误判为开球犯规
-      if (sim.shotActive && !isSettled(sim) && !shotFiredRef.current) shotFiredRef.current = true
+      if (sim.shotActive && !isSettled(sim) && !shotFiredRef.current) {
+        shotFiredRef.current = true
+        headStringCrossRef.current.clear()
+      }
       // 音效：对比帧内 events 增量，含进袋事件播 pocket，否则播撞击
       const eventsBefore = sim.events.length
       // 每帧都交给 stepSimulation：空闲 sim 由其内部空闲自停处理（首帧即停）
       if (sim.shotActive) stepSimulation(sim, dt)
+      if (shotFiredRef.current) {
+        for (const b of sim.balls) {
+          if (b.id !== 0 && b.pos.x <= sim.table.headString) headStringCrossRef.current.add(b.id)
+        }
+      }
       if (sim.events.length > eventsBefore) {
         const hasPocket = sim.events.slice(eventsBefore).some((ev) => ev.type === 'pocket')
         if (hasPocket) sound.pocket()
@@ -852,14 +867,18 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
           pocketedIds: sim.events.filter((e) => e.type === 'pocket').map((e) => e.ballId),
           pocketedPockets,
           railContactBallIds,
-          railContactCounts
+          railContactCounts,
+          headStringCrossBallIds: [...headStringCrossRef.current]
         })
+        headStringCrossRef.current.clear()
       }
       ctx.clearRect(0, 0, W, H)
       drawTable(ctx, sim.table, W, H)
       // 叫袋标记（十球/14.1 play 阶段）：已声明袋口画琥珀圈；鼠标靠近袋口（< 袋半径+20）画绿色高亮圈
       const gs = gameStateRef.current
-      if ((gs.rule === 'tenball' || gs.rule === 'straight') && gs.phase === 'play') {
+      if ((gs.rule === 'eightball' && gs.phase === 'play') ||
+          (gs.rule === 'tenball' && gs.phase === 'play') ||
+          (gs.rule === 'straight' && (gs.phase === 'play' || gs.phase === 'break'))) {
         const call = localCallRef.current
         if (call) {
           const pk = sim.table.pockets[call.pocket]
@@ -938,8 +957,10 @@ export default function GameCanvas({ sim, rule, gameState, controlMode, enabled,
       for (const b of sim.balls) {
         if (b.inPlay) drawBall(ctx, b, sim.table, ruleRef.current, dprRef.current)
       }
-      // 14.1 声明的目标球高亮（点击选中的球，绿圈标记）：选球后还需点袋口完成声明
-      if (gameStateRef.current.rule === 'straight' && gameStateRef.current.phase === 'play') {
+      // 十球/14.1 声明的目标球高亮：选球后还需点袋口完成声明。
+      if ((gameStateRef.current.rule === 'straight' &&
+          (gameStateRef.current.phase === 'play' || gameStateRef.current.phase === 'break')) ||
+          (gameStateRef.current.rule === 'tenball' && gameStateRef.current.phase === 'play')) {
         const sel = selectedBallRef.current
         if (sel !== null) {
           const b = sim.balls[sel]

@@ -39,9 +39,9 @@ export function formatScore(gameState: GameState): string {
     case 'tenball':
       return `${a} : ${b}` // 九/十球进 n 号 +n 累计(仅展示,Rack 胜负制)
     case 'straight':
-      return `${a} / ${gameState.target}` // 14.1：双方分数中的进度侧（先到 150 胜）
+      return `${a} / ${gameState.target} : ${b} / ${gameState.target}`
     case 'onepocket':
-      return `${a} / ${gameState.ballsToWin[0]}` // 一袋球：进度侧（先到 8 胜，允许负分）
+      return `${a} / ${gameState.ballsToWin[0]} : ${b} / ${gameState.ballsToWin[1]}`
     case 'snooker':
       return `${a} : ${b}` // 斯诺克：真实比分（罚分制，非进度）
     default:
@@ -49,7 +49,7 @@ export function formatScore(gameState: GameState): string {
   }
 }
 
-export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onSetFreeBall, onSetColorOn, onMissAccept, onMissRerack, onlineStatus, isHost }: {
+export default function HUD({ gameState, settings, onRestart, onMenu, onStats, onSetFreeBall, onSetColorOn, onMissAccept, onMissRerack, onDeclarePushOut, onChoiceAccept, onChoicePass, onBreakAccept, onBreakReplay, onEightSpot, onEightRerack, onlineStatus, isHost }: {
   gameState: GameState
   settings: Settings
   onRestart: () => void
@@ -59,6 +59,13 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   onSetColorOn?: (id: number) => void  // 斯诺克红后彩球目标改选（进红后默认最高分,色块按钮 → App 写 colorOn）
   onMissAccept?: () => void  // 斯诺克 miss 原位继续（受害者选择）
   onMissRerack?: () => void  // 斯诺克 miss 重摆重打（受害者选择,犯规者重新击球）
+  onDeclarePushOut?: () => void
+  onChoiceAccept?: () => void
+  onChoicePass?: () => void
+  onBreakAccept?: () => void
+  onBreakReplay?: () => void
+  onEightSpot?: () => void
+  onEightRerack?: () => void
   onlineStatus?: { status: NetStatus; roomCode: string; peerLeft: boolean }
   isHost?: boolean
 }) {
@@ -85,8 +92,12 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
   const myTurn = settings.mode === 'ai'
     ? gameState.currentPlayer === 0
     : onlineStatus ? (isHost ? gameState.currentPlayer === 0 : gameState.currentPlayer === 1) : true
-  // 叫袋输入守卫提示（十球/14.1）：play 阶段未声明目标袋且本端回合 → 禁击球，提示先点袋口
-  const needCall = (gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.phase === 'play' && gameState.called === null && myTurn
+  // 叫袋输入守卫提示（八球/十球/14.1）：play 阶段未声明目标袋且本端回合 → 禁击球，提示先点袋口
+  const needCall = (gameState.rule === 'eightball' || gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.phase === 'play' &&
+    !(gameState.rule === 'tenball' && (gameState.pushOutActive || gameState.choicePending)) &&
+    !(gameState.rule === 'straight' && gameState.breakChoicePending) &&
+    !(gameState.rule === 'eightball' && gameState.breakChoicePending) && gameState.called === null && myTurn
+  const ordered = gameState.rule === 'nineball' || gameState.rule === 'tenball' ? gameState : null
 
   const playerBox = (i: 0 | 1, label: string) => {
     const active = gameState.currentPlayer === i && gameState.phase !== 'game-over'
@@ -98,7 +109,7 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
       ? (RULES[gameState.rule] as RuleModule<GameState>).legalTargets(gameState)[0] ?? null
       : null
     // 十球/14.1：当前击球者显示声明（叫:3 号 → 右上袋）；未声明时兜底显示目标球/规则名
-    const myCall = active && (gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.called !== null
+    const myCall = active && (gameState.rule === 'eightball' || gameState.rule === 'tenball' || gameState.rule === 'straight') && gameState.called !== null
       ? `叫:${gameState.called.ballId} 号 → ${POCKET_LABEL[gameState.called.pocket]}袋`
       : null
     return (
@@ -124,7 +135,7 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
             : gameState.rule === 'onepocket' ? `${gameState.scores[i]} / ${gameState.ballsToWin[i]}`
             : gameState.rule === 'snooker' ? gameState.scores[i]
             : gameState.rule === 'eightball' ? `余 ${countRemaining(gameState, i)} · ${gameState.scores[i]}分`
-            : `余 ${gameState.rule === 'nineball' ? 9 : 10 - gameState.pocketed.length} · ${gameState.scores[i]}分`}
+            : `余 ${Math.max(0, (gameState.rule === 'nineball' ? 9 : 10) - gameState.pocketed.length)} · ${gameState.scores[i]}分`}
         </span>
       </div>
     )
@@ -174,7 +185,8 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
           {(snooker.freeBallPending || snooker.freeBall !== null) && (
             <span className="free-ball-picker" aria-label="自由球选择">
               自由球:
-              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id) && !snooker.spotPending.includes(id)).map((id) => (
+              {SN_COLOR_SEQ.filter((id) => !snooker.pocketed.includes(id) && !snooker.spotPending.includes(id) &&
+                !(snooker.redsLeft === 0 && snooker.colorOn === id)).map((id) => (
                 <button
                   key={id}
                   type="button"
@@ -214,11 +226,42 @@ export default function HUD({ gameState, settings, onRestart, onMenu, onStats, o
           )}
         </div>
       )}
+      {ordered && myTurn && (ordered.pushOutAvailable || ordered.pushOutActive || ordered.choicePending) && (
+        <div className="snooker-info" aria-label="顺序球选择">
+          {ordered.pushOutAvailable && <button type="button" className="miss-btn" onClick={onDeclarePushOut}>声明推杆</button>}
+          {ordered.pushOutActive && <span>已声明推杆：可不先碰最小号，也无需碰库</span>}
+          {ordered.choicePending && (
+            <span className="miss-picker">
+              选择下一杆：
+              <button type="button" className="miss-btn" onClick={onChoiceAccept}>自己击球</button>
+              <button type="button" className="miss-btn" onClick={onChoicePass}>交还对方</button>
+            </span>
+          )}
+        </div>
+      )}
+      {gameState.rule === 'straight' && gameState.breakChoicePending && myTurn && (
+        <div className="snooker-info" aria-label="14.1 开球犯规处置">
+          <span className="miss-picker">
+            开球犯规：
+            <button type="button" className="miss-btn" onClick={onBreakAccept}>接受台面</button>
+            <button type="button" className="miss-btn" onClick={onBreakReplay}>要求重开</button>
+          </span>
+        </div>
+      )}
+      {gameState.rule === 'eightball' && gameState.breakChoicePending && myTurn && (
+        <div className="snooker-info" aria-label="八球开球 8 号处置">
+          <span className="miss-picker">
+            开球进 8 号：
+            <button type="button" className="miss-btn" onClick={onEightSpot}>复位 8 号继续</button>
+            <button type="button" className="miss-btn" onClick={onEightRerack}>重新开球</button>
+          </span>
+        </div>
+      )}
       <div className="message">
         {needCall
           ? gameState.rule === 'straight'
             ? '请先点击目标球，再点击袋口声明'
-            : '请先点击袋口声明目标袋'
+            : '请先点击目标球，再点击袋口声明'
           : onlineStatus && gameState.currentPlayer === (isHost ? 1 : 0) && gameState.phase !== 'game-over'
             ? '等待对方击球…'
             : gameState.message}

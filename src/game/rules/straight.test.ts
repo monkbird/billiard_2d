@@ -1,11 +1,11 @@
 // 14.1 连续式规则模块测试:叫球叫袋(复用十球语义);每球 +1 分,先到 150 胜;
 // 打进第 14 颗触发重摆 14 颗(顶点空位、破坏球留原位);一杆双进清台 → 破坏球=最后进袋球(footSpot);
-// 犯规(白球进袋/未碰球/未碰库)罚 1 分给对方 + D 区;开球 2 球碰库(railContactBallIds ≥2 或进球);
+// 普通犯规扣本方 1 分，开球犯规扣 2 分；未叫进球时白球与两颗目标球均须碰库；
 // 未按声明进球=Loss of turn(球留袋、换人、不犯规);重摆与胜负独立(先判重摆,score≥150 才胜)。
 // rerackStraight 重摆物理(R11 裁决)5 场景永久回归测试见下方同名 describe。
 // 全局蓝图出处:docs/superpowers/plans/2026-08-14-multi-game-modes.md「全局接口蓝图」
 import { describe, expect, it } from 'vitest'
-import { applyShot, createGame, legalTargets, rackBalls, rerackLayout, rerackStraight } from './straight'
+import { applyShot, createGame, legalTargets, rackBalls, rerackLayout, rerackStraight, resolveBreakChoice } from './straight'
 import type { StraightState } from './straight'
 import { createTable } from '../table'
 import { createSimulation } from '../physics/engine'
@@ -38,6 +38,17 @@ describe('straight', () => {
     expect(n.scores).toEqual([0, 0])
   })
 
+  it('第 14 颗若未按声明进袋不会误触重摆', () => {
+    const near = { ...play, pocketed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] } as StraightState
+    const n = applyShot(near, {
+      firstContactId: 14, railContact: true, railAfterContact: true,
+      pocketedIds: [14], pocketedPockets: { 14: 1 }, called: C(14, 0)
+    })
+    expect(n.needsRerack).toBe(false)
+    expect(n.pocketed).toEqual(near.pocketed)
+    expect(n.spotPending).toContain(14)
+  })
+
   it('携带袋口信息时声明袋口不匹配 = Loss of turn(袋口核验),进袋球摆回', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [3], pocketedPockets: { 3: 2 }, called: C(3, 0) })
     expect(n.phase).toBe('play')
@@ -46,10 +57,10 @@ describe('straight', () => {
     expect(n.pocketed).not.toContain(3)
   })
 
-  it('犯规:白球进袋罚 1 分给对方 + D 区约束,进袋球摆回', () => {
+  it('白球进袋扣本方 1 分，对方在开球线后手中球，进袋球摆回', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: true, pocketedIds: [0, 5], called: C(3, 0) })
     expect(n.phase).toBe('free-ball')
-    expect(n.scores[1]).toBe(1)
+    expect(n.scores[0]).toBe(-1)
     expect(n.currentPlayer).toBe(1)
     expect(n.spotPending).toContain(5) // 犯规同进的 5 号摆回,不留袋
     expect(n.pocketed).not.toContain(5)
@@ -57,14 +68,15 @@ describe('straight', () => {
 
   it('未碰库且无进球犯规', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: false, railAfterContact: false, pocketedIds: [], called: C(3, 0) })
-    expect(n.phase).toBe('free-ball')
+    expect(n.phase).toBe('play')
+    expect(n.scores[0]).toBe(-1)
   })
 
   it('R1 pin:整杆碰库(railContact=true)但触球后未碰库且无进球 = 犯规', () => {
     const n = applyShot(play, { firstContactId: 3, railContact: true, railAfterContact: false, pocketedIds: [], called: C(3, 0) })
-    expect(n.phase).toBe('free-ball')
+    expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(1)
-    expect(n.scores[1]).toBe(1)
+    expect(n.scores[0]).toBe(-1)
   })
 
   it('打进第 14 颗(台面剩 2 颗时进 1 颗)触发重摆,破坏球=台面剩余那颗', () => {
@@ -97,24 +109,46 @@ describe('straight', () => {
     expect(Math.max(...xs)).toBeGreaterThan(Math.min(...xs))
   })
 
-  it('开球:2 颗非白球碰库(railContactBallIds)或进球为合法;不满足 = 犯规罚 1 分', () => {
+  it('开球未叫进球时须白球和两颗目标球碰库，否则扣 2 分', () => {
     const g = createGame('ai')
     // 合法:2 球碰库、无进球 → 换对方
-    const ok = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactBallIds: [1, 4] })
+    const ok = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactBallIds: [0, 1, 4] })
     expect(ok.phase).toBe('play')
     expect(ok.currentPlayer).toBe(1)
     // 犯规:仅 1 球碰库、无进球 → 对方 +1 分,D 区
     const foul = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactBallIds: [1] })
-    expect(foul.phase).toBe('free-ball')
-    expect(foul.scores[1]).toBe(1)
+    expect(foul.phase).toBe('play')
+    expect(foul.scores[0]).toBe(-2)
   })
 
-  it('开球进球:+1 分继续击球(开球不是叫球,跳过 called 校验)', () => {
+  it('开球合法叫进球:+1 分继续击球', () => {
     const g = createGame('ai')
-    const n = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [3], called: undefined })
+    const n = applyShot(g, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [3], pocketedPockets: { 3: 0 }, called: C(3, 0) })
     expect(n.phase).toBe('play')
     expect(n.currentPlayer).toBe(0)
     expect(n.scores[0]).toBe(1)
+  })
+
+  it('开球犯规后由非开球方选择接受台面或要求原开球者重开', () => {
+    const foul = applyShot(createGame('ai'), {
+      firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], railContactBallIds: [1]
+    })
+    expect(foul.breakChoicePending).toBe(true)
+    expect(resolveBreakChoice(foul, false).currentPlayer).toBe(1)
+    const replay = resolveBreakChoice(foul, true)
+    expect(replay.phase).toBe('break')
+    expect(replay.currentPlayer).toBe(0)
+  })
+
+  it('第三次连续普通犯规追加扣 15 分并全量重摆重新开球', () => {
+    const g: StraightState = { ...play, foulStreaks: [2, 0] }
+    const n = applyShot(g, { firstContactId: null, railContact: false, railAfterContact: false, pocketedIds: [] })
+    expect(n.scores[0]).toBe(-16)
+    expect(n.needsRerack).toBe(true)
+    expect(n.fullRerack).toBe(true)
+    expect(n.phase).toBe('break')
+    expect(n.currentPlayer).toBe(0)
+    expect(n.foulStreaks[0]).toBe(0)
   })
 })
 

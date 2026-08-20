@@ -106,71 +106,79 @@ export function evaluateAchievements(record: MatchRecord, totals: Totals, unlock
     if (ok && !unlocked.has(id)) fresh.push(id)
   }
 
+  const isOnline = record.onlineRole !== undefined
+  const myIdx: 0 | 1 = record.onlineRole === 'guest' ? 1 : 0
+  const oppIdx = (1 - myIdx) as 0 | 1
+  const localWin = record.winner === myIdx
+  // 同屏模式沿用共享成就语义；联机只允许本端玩家的表现解锁本机成就。
+  const localMetric = (pair: [number, number]) => isOnline ? pair[myIdx] : Math.max(pair[0], pair[1])
+  const localWasBreaker = !isOnline || myIdx === 0
+
   // 生涯
   unlock('first-game', totals.games >= 1)
-  unlock('first-win', record.winner === 0 && totals.wins >= 1)
-  unlock('veteran', record.winner === 0 && totals.wins >= 10)
+  unlock('first-win', localWin && totals.wins >= 1)
+  unlock('veteran', localWin && totals.wins >= 10)
   unlock('marathoner', totals.games >= 50)
-  unlock('pvp-king', record.mode === 'pvp' && record.winner === 0)
+  unlock('pvp-king', !isOnline && record.mode === 'pvp' && record.winner === 0)
   unlock('streak-3', totals.bestWinStreak >= 3)
   unlock('ai-slayer-20', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 20)
-  unlock('marshal', record.winner === 0 && totals.wins >= 25)
-  unlock('marshal-50', record.winner === 0 && totals.wins >= 50)
+  unlock('marshal', localWin && totals.wins >= 25)
+  unlock('marshal-50', localWin && totals.wins >= 50)
   unlock('online-novice', totals.onlineGames >= 1)
   // 联机记录落库时 mode 已转 pvp，onlineRole 的存在即联机标记。
   // "本机获胜"：host 为玩家 0（winner=0 即本机赢），guest 为玩家 1（winner=1 即本机赢）；
   // 旧实现 guest 视角把 winner=0（host 赢）误解锁联机胜场成就
-  const isOnline = record.onlineRole !== undefined
   const onlineWin = isOnline && record.winner === (record.onlineRole === 'guest' ? 1 : 0)
   unlock('online-ace', onlineWin && totals.onlineWins >= 3)
   unlock('online-master', onlineWin && totals.onlineWins >= 10)
   unlock('pvp-duel', totals.pvpGames >= 1)
-  unlock('pvp-ace', record.mode === 'pvp' && record.winner === 0 && totals.pvpWins >= 5)
-  unlock('pvp-grand', record.mode === 'pvp' && record.winner === 0 && totals.pvpWins >= 10)
+  unlock('pvp-ace', !isOnline && record.mode === 'pvp' && record.winner === 0 && totals.pvpWins >= 5)
+  unlock('pvp-grand', !isOnline && record.mode === 'pvp' && record.winner === 0 && totals.pvpWins >= 10)
   unlock('iron-100', totals.games >= 100)
   unlock('pot-century', totals.totalPots >= 100)
   unlock('pot-1000', totals.totalPots >= 1000)
 
   // 技巧
-  unlock('break-pot', record.breakPotted)
-  unlock('break-eight', record.breakEight)
-  unlock('triple', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 3)
-  unlock('clear-table', Math.max(record.maxPotRun[0], record.maxPotRun[1]) >= 7)
-  unlock('clean-win', record.winner === 0 && record.fouls[0] === 0)
-  unlock('lightning', record.winner === 0 && record.shots <= 10)
-  unlock('rocket', record.winner === 0 && record.shots <= 6)
-  unlock('tug-war', record.winner === 0 && record.shots >= 30)
-  unlock('every-shot', record.winner === 0 && record.shotsByPlayer[0] > 0 && record.potShots[0] === record.shotsByPlayer[0])
-  unlock('double-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 2)
-  unlock('triple-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 3)
-  unlock('break-duo', record.breakPottedCount >= 2)
-  unlock('break-hattrick', record.breakPottedCount >= 3)
-  unlock('bank-eight', record.winner === 0 && record.eightViaRail)
-  unlock('side-eight', record.winner === 0 && (record.eightPocketIdx === 4 || record.eightPocketIdx === 5))
+  unlock('break-pot', localWasBreaker && record.breakPotted)
+  unlock('break-eight', localWasBreaker && record.breakEight)
+  unlock('triple', localMetric(record.maxStreak) >= 3)
+  unlock('clear-table', localMetric(record.maxPotRun) >= 7)
+  unlock('clean-win', localWin && record.fouls[myIdx] === 0)
+  unlock('lightning', localWin && record.shots <= 10)
+  unlock('rocket', localWin && record.shots <= 6)
+  unlock('tug-war', localWin && record.shots >= 30)
+  unlock('every-shot', localWin && record.shotsByPlayer[myIdx] > 0 && record.potShots[myIdx] === record.shotsByPlayer[myIdx])
+  unlock('double-pot', localMetric(record.maxShotPots) >= 2)
+  unlock('triple-pot', localMetric(record.maxShotPots) >= 3)
+  unlock('break-duo', localWasBreaker && record.breakPottedCount >= 2)
+  unlock('break-hattrick', localWasBreaker && record.breakPottedCount >= 3)
+  unlock('bank-eight', localWin && record.eightViaRail)
+  unlock('side-eight', localWin && (record.eightPocketIdx === 4 || record.eightPocketIdx === 5))
   // 零封:仅八球可判——pocketedCounts 按花色归属统计只在八球局有效,
   // 非八球局恒为 [0,0](无归属概念),不限玩法会任何胜利都误解锁
-  unlock('shutout', record.rule === 'eightball' && record.winner !== null && record.pocketedCounts[1 - record.winner] === 0)
-  unlock('quad-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 4)
-  unlock('quint-pot', Math.max(record.maxShotPots[0], record.maxShotPots[1]) >= 5)
-  unlock('streak-5', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 5)
-  unlock('streak-6', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 6)
-  unlock('streak-7', Math.max(record.maxStreak[0], record.maxStreak[1]) >= 7)
-  unlock('break-quad', record.breakPottedCount >= 4)
-  unlock('blitz', record.winner === 0 && record.shots <= 4)
-  unlock('corner-eight', record.winner === 0 && record.eightPocketIdx >= 0 && record.eightPocketIdx <= 3)
-  unlock('double-bank', record.winner === 0 && record.eightRailCount >= 2)
+  const shutoutWinner = isOnline ? (localWin ? myIdx : null) : record.winner
+  unlock('shutout', record.rule === 'eightball' && shutoutWinner !== null && record.pocketedCounts[1 - shutoutWinner] === 0)
+  unlock('quad-pot', localMetric(record.maxShotPots) >= 4)
+  unlock('quint-pot', localMetric(record.maxShotPots) >= 5)
+  unlock('streak-5', localMetric(record.maxStreak) >= 5)
+  unlock('streak-6', localMetric(record.maxStreak) >= 6)
+  unlock('streak-7', localMetric(record.maxStreak) >= 7)
+  unlock('break-quad', localWasBreaker && record.breakPottedCount >= 4)
+  unlock('blitz', localWin && record.shots <= 4)
+  unlock('corner-eight', localWin && record.eightPocketIdx >= 0 && record.eightPocketIdx <= 3)
+  unlock('double-bank', localWin && record.eightRailCount >= 2)
   unlock('triple-bank', record.maxRailBeforePot >= 3)
 
   // 高分与 AI
   unlock('hard-win', record.mode === 'ai' && record.difficulty === 'hard' && record.winner === 0)
   unlock('ai-slayer', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 5)
-  unlock('headstart', record.winner === 0 && record.breakPotted)
-  unlock('pristine', record.winner === 0 && record.fouls[0] + record.fouls[1] === 0)
-  unlock('moon-ball', record.winner === 0 && record.cuePocketed[0] === 0)
+  unlock('headstart', localWin && localWasBreaker && record.breakPotted)
+  unlock('pristine', localWin && record.fouls[0] + record.fouls[1] === 0)
+  unlock('moon-ball', localWin && record.cuePocketed[myIdx] === 0)
   // 有分玩法里程碑：按各自真实计分规则判定（斯诺克单局 100 分 / 14.1 单局 100 分 / 一袋球零封）
-  unlock('snooker-century', record.rule === 'snooker' && record.scores[0] >= 100)
-  unlock('straight-100', record.rule === 'straight' && record.scores[0] >= 100)
-  unlock('onepocket-clean', record.rule === 'onepocket' && record.winner === 0 && record.scores[1] === 0)
+  unlock('snooker-century', record.rule === 'snooker' && record.scores[myIdx] >= 100)
+  unlock('straight-100', record.rule === 'straight' && record.scores[myIdx] >= 100)
+  unlock('onepocket-clean', record.rule === 'onepocket' && localWin && record.scores[oppIdx] === 0)
   unlock('ai-terminator', record.mode === 'ai' && record.winner === 0 && totals.aiWins >= 50)
 
   return fresh

@@ -16,8 +16,11 @@ const RULE_LABEL: Record<Rule, string> = {
 // 筛选选项派生自 settings.ts 的 ALL_RULES（单一来源；"全部"选项保留在 JSX 中，UI 不变）
 const RULE_FILTERS: Rule[] = ALL_RULES
 
-function recordLine(r: MatchRecord): string {
-  const win = r.winner === null ? '平局' : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
+export function recordLine(r: MatchRecord): string {
+  const myIdx = r.onlineRole === 'guest' ? 1 : 0
+  const win = r.winner === null ? '平局'
+    : r.onlineRole !== undefined ? (r.winner === myIdx ? '本机胜' : '对手胜')
+      : r.winner === 0 ? '玩家 1 胜' : r.mode === 'ai' ? 'AI 胜' : '玩家 2 胜'
   const fouls = r.fouls[0] + r.fouls[1] > 0 ? ` · 犯规 ${r.fouls[0] + r.fouls[1]}` : ''
   // 无分玩法（八球/九球/十球）不显示比分；有分玩法显示真实比分
   const score = ruleHasScore(r.rule) ? ` · ${r.scores[0]}:${r.scores[1]}` : ''

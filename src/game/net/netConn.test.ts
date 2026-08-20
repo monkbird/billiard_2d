@@ -5,7 +5,8 @@ import type { Ball } from '../types'
 import type { GameState } from '../rules/eightball'
 
 const ball = (id: number, x: number, y: number): Ball => ({ id, pos: { x, y }, vel: { x: 0, y: 0 }, radius: 13, inPlay: true })
-const gs: GameState = { rule: 'eightball', mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0 }
+const gs: GameState = { rule: 'eightball', mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0, called: null,
+  breakChoicePending: false, breakChoicePlayer: 0, breakCueBehindHead: false, spotPending: [] }
 
 class FakeSocket implements SocketLike {
   sent: string[] = []

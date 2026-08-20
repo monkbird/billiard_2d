@@ -8,7 +8,7 @@ const MAX_RECORDS = 200
 
 export interface Totals {
   games: number      // 累计完成局数
-  wins: number       // 玩家 1 累计胜场
+  wins: number       // 本机累计胜场（同屏/AI 为玩家 1；联机 guest 为玩家 2）
   aiWins: number     // 累计击败 AI 局数
   currentWinStreak: number  // 当前连胜局数（输局归零）
   bestWinStreak: number     // 历史最长连胜
@@ -49,22 +49,30 @@ export function loadStats(): StatsData {
     const raw = localStorage.getItem(KEY)
     if (!raw) return emptyStats()
     const parsed = JSON.parse(raw) as Partial<StatsData>
+    const safeCount = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
+    const achievements = parsed.achievements && typeof parsed.achievements === 'object' && !Array.isArray(parsed.achievements)
+      ? Object.fromEntries(Object.entries(parsed.achievements).filter(([, at]) => typeof at === 'string'))
+      : {}
+    const best = parsed.best && typeof parsed.best === 'object' &&
+      typeof parsed.best.score === 'number' && Number.isFinite(parsed.best.score) &&
+      typeof parsed.best.date === 'string' && (parsed.best.mode === 'ai' || parsed.best.mode === 'pvp')
+      ? parsed.best : null
     return {
       // 旧存档（v1 仅八球）无 rule 字段：逐条 normalize 补齐缺省 eightball，保证筛选/展示不崩
       records: Array.isArray(parsed.records) ? parsed.records.map(normalizeRecord) : [],
-      achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
-      best: parsed.best ?? null,
+      achievements,
+      best,
       totals: {
-        games: parsed.totals?.games ?? 0,
-        wins: parsed.totals?.wins ?? 0,
-        aiWins: parsed.totals?.aiWins ?? 0,
-        currentWinStreak: parsed.totals?.currentWinStreak ?? 0,
-        bestWinStreak: parsed.totals?.bestWinStreak ?? 0,
-        totalPots: parsed.totals?.totalPots ?? 0,
-        pvpGames: parsed.totals?.pvpGames ?? 0,
-        pvpWins: parsed.totals?.pvpWins ?? 0,
-        onlineGames: parsed.totals?.onlineGames ?? 0,
-        onlineWins: parsed.totals?.onlineWins ?? 0
+        games: safeCount(parsed.totals?.games),
+        wins: safeCount(parsed.totals?.wins),
+        aiWins: safeCount(parsed.totals?.aiWins),
+        currentWinStreak: safeCount(parsed.totals?.currentWinStreak),
+        bestWinStreak: safeCount(parsed.totals?.bestWinStreak),
+        totalPots: safeCount(parsed.totals?.totalPots),
+        pvpGames: safeCount(parsed.totals?.pvpGames),
+        pvpWins: safeCount(parsed.totals?.pvpWins),
+        onlineGames: safeCount(parsed.totals?.onlineGames),
+        onlineWins: safeCount(parsed.totals?.onlineWins)
       }
     }
   } catch {
@@ -94,16 +102,17 @@ export function applyRecord(
   record: MatchRecord,
   now = new Date().toLocaleString('zh-CN', { hour12: false })
 ): { data: StatsData; newAchievements: NewAchievement[] } {
-  const currentWinStreak = record.winner === 0 ? data.totals.currentWinStreak + 1 : 0
   // 联机记录落库时 mode 已转 pvp（stats 层只识别 ai/pvp），onlineRole 的存在即联机标记。
   // "本机获胜"：host 为玩家 0（winner=0 即本机赢），guest 为玩家 1（winner=1 即本机赢）。
   // 旧实现 guest 视角把 winner=0（host 赢、本机输）也计为本机胜——联机每局都会错记
   const isOnline = record.onlineRole !== undefined
   const myIdx = record.onlineRole === 'guest' ? 1 : 0
   const onlineWin = isOnline && record.winner === myIdx
+  const localWin = record.winner === myIdx
+  const currentWinStreak = localWin ? data.totals.currentWinStreak + 1 : 0
   const totals = {
     games: data.totals.games + 1,
-    wins: data.totals.wins + (record.winner === 0 ? 1 : 0),
+    wins: data.totals.wins + (localWin ? 1 : 0),
     aiWins: data.totals.aiWins + (record.mode === 'ai' && record.winner === 0 ? 1 : 0),
     currentWinStreak,
     bestWinStreak: Math.max(data.totals.bestWinStreak, currentWinStreak),

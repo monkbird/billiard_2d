@@ -217,17 +217,19 @@ try {
     }
     await page.waitForSelector('.menu h1', { timeout: 5000 })
     await page.getByRole('button', { name: '对战 AI' }).click()
-    await page.getByRole('button', { name: label, exact: true }).click()
+    const rulePicker = page.locator('.menu-group').filter({ hasText: '玩法' }).locator('.menu-select')
+    if ((await rulePicker.textContent())?.trim() !== label) {
+      await rulePicker.click()
+      await page.locator('.menu-select-list').getByRole('button', { name: label, exact: true }).click()
+    }
     await page.getByRole('button', { name: '开始游戏' }).click()
     await page.waitForSelector('canvas', { timeout: 5000 })
     await sleep(600)
     if (name === 'onepocket') {
       // 一袋球先选袋（foot 端两角袋：右上 1 / 右下 3，逻辑坐标见 table.ts createTable）：
-      // 玩家 0 选右上 → 玩家 1 选右下 → phase 'break' 后截图
+      // 开球方选右上，对手自动取得右下袋，随后直接进入开球阶段。
       const box = await page.locator('canvas').boundingBox()
       await page.mouse.click(box.x + 40 + 900 + 16, box.y + 40 - 16)
-      await sleep(300)
-      await page.mouse.click(box.x + 40 + 900 + 16, box.y + 40 + 450 + 16)
       await sleep(300)
     }
     await page.screenshot({ path: shot(`rule-${name}-break.png`) })

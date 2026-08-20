@@ -16,7 +16,8 @@ describe('generateRoomCode', () => {
 })
 
 const ball = (id: number, x: number, y: number): Ball => ({ id, pos: { x, y }, vel: { x: 0, y: 0 }, radius: 13, inPlay: true })
-const gs: GameState = { rule: 'eightball', mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0 }
+const gs: GameState = { rule: 'eightball', mode: 'online', phase: 'break', currentPlayer: 0, groups: [null, null], pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], streak: 0, called: null,
+  breakChoicePending: false, breakChoicePlayer: 0, breakCueBehindHead: false, spotPending: [] }
 
 describe('协议编解码', () => {
   it('对局层消息 round-trip', () => {
@@ -27,6 +28,13 @@ describe('协议编解码', () => {
       { type: 'state', balls: [ball(0, 1, 2)], gameState: gs },
       { type: 'free-ball', ballId: 21 },
       { type: 'color-on', ballId: 20 },
+      { type: 'declare-push-out' },
+      { type: 'choice-accept' },
+      { type: 'choice-pass' },
+      { type: 'break-accept' },
+      { type: 'break-replay' },
+      { type: 'break-eight-spot' },
+      { type: 'break-eight-rerack' },
       { type: 'miss-rerack' },
       { type: 'miss-accept' },
       { type: 'restart' },
@@ -77,11 +85,12 @@ describe('协议编解码', () => {
 
   // —— Task 21: 斯诺克自由球改选同步（guest 改选 → host 权威结算用对 designation）——
   it('free-ball 消息编码解码(改选指定彩球)', () => {
-    const raw = encode({ type: 'free-ball', ballId: 4 })
-    expect(decodePeer(raw)).toEqual({ type: 'free-ball', ballId: 4 })
+    const raw = encode({ type: 'free-ball', ballId: 16 })
+    expect(decodePeer(raw)).toEqual({ type: 'free-ball', ballId: 16 })
     // 畸形载荷拒绝
     expect(decodePeer('{"type":"free-ball"}')).toBeNull()
     expect(decodePeer('{"type":"free-ball","ballId":"x"}')).toBeNull()
+    expect(decodePeer('{"type":"free-ball","ballId":4}')).toBeNull()
   })
 
   it('create-room 消息携带 rule(编码解码往返)', () => {
@@ -102,8 +111,8 @@ describe('协议编解码', () => {
 
   it('state 消息接受全部玩法状态(tenball/straight 含 called 字段)', () => {
     const states: UnionGameState[] = [
-      { rule: 'tenball', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], called: { ballId: 3, pocket: 1 }, spotPending: [] },
-      { rule: 'straight', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], target: 150, breakBallId: null, called: null, spotPending: [] },
+      { rule: 'tenball', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], called: { ballId: 3, pocket: 1 }, spotPending: [], foulStreaks: [0, 0], pushOutAvailable: false, pushOutActive: false, choicePending: false, choiceShooter: 0 },
+      { rule: 'straight', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], target: 150, breakBallId: null, called: null, spotPending: [], foulStreaks: [0, 0], breakChoicePending: false, breakFoulPlayer: 0, fullRerack: false },
       { rule: 'snooker', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], redsLeft: 15, colorOn: null, freeBall: null, freeBallPending: false, spotPending: [], currentColorIdx: 1, colorSeqActive: false, replayBlack: false, missPending: false, missFoulPlayer: 0 },
       { rule: 'onepocket', mode: 'online', phase: 'play', currentPlayer: 0, pocketed: [], winner: null, message: 'm', needsRerack: false, scores: [0, 0], pockets: [null, null], ballsToWin: [8, 8], pocketedBy: [[], []], spotFromPocket: false, spotPending: [] }
     ]
@@ -129,6 +138,11 @@ describe('协议编解码', () => {
     expect(decodePeer('{"type":"state","balls":"garbage","gameState":{}}')).toBeNull()
     expect(decodePeer('{"type":"state","balls":[],"gameState":null}')).toBeNull()
     expect(decodePeer('{"type":"state","balls":[{"id":"x","pos":null}],"gameState":{}}')).toBeNull()
+    // 球 id 必须唯一、含白球且落在当前玩法范围；半径与状态枚举也不能任意伪造
+    expect(decodePeer(encode({ type: 'state', balls: [ball(0, 1, 2), ball(0, 3, 4)], gameState: gs }))).toBeNull()
+    expect(decodePeer(encode({ type: 'state', balls: [ball(16, 1, 2)], gameState: gs }))).toBeNull()
+    expect(decodePeer(encode({ type: 'state', balls: [{ ...ball(0, 1, 2), radius: -1 }], gameState: gs }))).toBeNull()
+    expect(decodePeer(JSON.stringify({ type: 'state', balls: [ball(0, 1, 2)], gameState: { ...gs, phase: 'bogus' } }))).toBeNull()
     // shot：dir/power 缺失或非数字
     expect(decodePeer('{"type":"shot","power":0.5}')).toBeNull()
     expect(decodePeer('{"type":"shot","dir":{"x":1,"y":0},"power":"fast"}')).toBeNull()

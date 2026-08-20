@@ -119,6 +119,8 @@ describe('applyRecord', () => {
     r = applyRecord(r.data, record({ mode: 'pvp', difficulty: null, winner: 1, onlineRole: 'guest' }))
     expect(r.data.totals.onlineGames).toBe(1)
     expect(r.data.totals.onlineWins).toBe(1)
+    expect(r.data.totals.wins).toBe(3) // AI + 同屏 + guest 本机胜
+    expect(r.data.totals.currentWinStreak).toBe(3)
     expect(r.data.totals.pvpGames).toBe(1)
     // 联机 host 输局：onlineGames 增、onlineWins 不增
     r = applyRecord(r.data, record({ mode: 'pvp', difficulty: null, winner: 1, onlineRole: 'host' }))
@@ -198,6 +200,18 @@ describe('loadStats / saveStats', () => {
       setItem: () => {}
     }
     expect(loadStats()).toEqual(emptyStats())
+  })
+
+  it('合法 JSON 中的畸形累计、成就和最高分字段安全回退', () => {
+    ;(globalThis as { localStorage: unknown }).localStorage = {
+      getItem: () => '{"totals":{"games":"many","wins":-3,"totalPots":null},"achievements":["bad"],"best":{"score":"high"}}',
+      setItem: () => {}
+    }
+    const loaded = loadStats()
+    expect(loaded.totals.games).toBe(0)
+    expect(loaded.totals.wins).toBe(0)
+    expect(loaded.achievements).toEqual({})
+    expect(loaded.best).toBeNull()
   })
 
   it('localStorage 不可用时静默失败', () => {

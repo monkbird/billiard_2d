@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { applyShot, createGame } from '../rules/eightball'
+import { applyShot as applyNineBallShot, createGame as createNineBallGame } from '../rules/nineball'
 import type { GameState } from '../rules/eightball'
 import type { ShotOutcome } from '../rules/types'
 import { RULES } from '../rules'
 import { accumulateMatchStats, buildMatchRecord, emptyMatchStats, normalizeRecord } from './match'
 import type { MatchRecord } from './match'
 
-const shot = (over: Partial<ShotOutcome>): ShotOutcome => ({
-  firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [], pocketedPockets: {}, railContactBallIds: [], railContactCounts: {}, ...over
-})
+const shot = (over: Partial<ShotOutcome>): ShotOutcome => {
+  const ids = over.pocketedIds ?? []
+  const firstObject = ids.find((id) => id !== 0)
+  const callPocket = firstObject === undefined ? 0 : over.pocketedPockets?.[firstObject] ?? 0
+  return {
+    firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [],
+    pocketedPockets: firstObject === undefined ? {} : { [firstObject]: 0 },
+    called: firstObject === undefined ? undefined : { ballId: firstObject, pocket: callPocket },
+    railContactBallIds: [], railContactCounts: {}, ...over
+  }
+}
 
 // 完整对局记录基准（rule 字段由各用例显式覆盖/删除）
 const baseRecord: MatchRecord = {
@@ -111,12 +120,14 @@ describe('accumulateMatchStats', () => {
     expect(stats.shots[0]).toBe(1)
   })
 
-  it('跨玩法防污染：十球开球进 10 号重摆不置 breakEight（10 号不是 8 号,防误解锁"开球绝杀"）', () => {
+  it('跨玩法防污染：十球开球进 10 号只复位该球，不置 breakEight', () => {
     const stats = emptyMatchStats()
     const prev = RULES.tenball.createGame('ai')
-    const next = RULES.tenball.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [10] })
-    expect(next.needsRerack).toBe(true) // 开球进 10 号重摆
-    accumulateMatchStats(stats, prev, next)
+    const outcome = { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [10] }
+    const next = RULES.tenball.applyShot(prev, outcome)
+    expect(next.needsRerack).toBe(false)
+    expect(next.spotPending).toContain(10)
+    accumulateMatchStats(stats, prev, next, outcome)
     expect(stats.breakEight).toBe(false)
     expect(stats.breakPotted).toBe(true) // 开球进球通用统计保留
   })
@@ -131,9 +142,35 @@ describe('accumulateMatchStats', () => {
     expect(stats.eightRailCount).toBe(0)
   })
 
+  it('非八球玩法续杆也会跨杆累计 potRun', () => {
+    const stats = emptyMatchStats()
+    let prev = createNineBallGame('ai')
+    const breakOutcome = shot({ pocketedIds: [1], headStringCrossBallIds: [1, 2, 3] })
+    let next = applyNineBallShot(prev, breakOutcome)
+    accumulateMatchStats(stats, prev, next, breakOutcome)
+    prev = next
+    next = applyNineBallShot(prev, shot({ firstContactId: 2, pocketedIds: [2] }))
+    accumulateMatchStats(stats, prev, next, shot({ firstContactId: 2, pocketedIds: [2] }))
+    expect(stats.potRun[0]).toBe(2)
+    expect(stats.maxPotRun[0]).toBe(2)
+  })
+
+  it('斯诺克彩球复位仍计入有效进球与累计进球', () => {
+    const stats = emptyMatchStats()
+    const prev = { ...RULES.snooker.createGame('ai'), phase: 'play' as const, redsLeft: 14, colorOn: 21 }
+    const outcome = { firstContactId: 21, railContact: false, railAfterContact: false, pocketedIds: [21] }
+    const next = RULES.snooker.applyShot(prev, outcome)
+    accumulateMatchStats(stats, prev, next, outcome)
+    expect(next.spotPending).toContain(21)
+    expect(stats.maxShotPots[0]).toBe(1)
+    expect(stats.pottedCounts[0]).toBe(1)
+    const record = buildMatchRecord(next, stats, { mode: 'ai' })
+    expect(record.pocketedCounts).toEqual([1, 0])
+  })
+
   it('双方击球统计互不混淆', () => {
     const stats = emptyMatchStats()
-    let prev = createGame('ai')
+    let prev: GameState = { ...createGame('ai'), phase: 'play' }
     // 玩家 0 未进球（换手给玩家 1）
     let next = applyShot(prev, shot({ pocketedIds: [] }))
     accumulateMatchStats(stats, prev, next)
@@ -314,7 +351,8 @@ describe('rule 字段与旧存档兼容', () => {
     // 真实规则流转到 game-over（开球直接进 9 号即胜），统计累计 + 记录构建全链路
     const stats = emptyMatchStats()
     const prev = RULES.nineball.createGame('ai')
-    const next = RULES.nineball.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true, pocketedIds: [9] })
+    const next = RULES.nineball.applyShot(prev, { firstContactId: 1, railContact: true, railAfterContact: true,
+      pocketedIds: [9], headStringCrossBallIds: [1, 2] })
     expect(next.phase).toBe('game-over')
     expect(next.winner).toBe(0)
     accumulateMatchStats(stats, prev, next)
@@ -322,7 +360,7 @@ describe('rule 字段与旧存档兼容', () => {
     expect(rec.rule).toBe('nineball')
     expect(rec.winner).toBe(0)
     expect(rec.scores).toEqual([9, 0]) // 九球进 9 号获胜杆照记分(仅展示,Rack 胜负制)
-    // 非八球无花色归属信息：归组统计记 [0,0]（Task 8 记录的同型口径）
-    expect(rec.pocketedCounts).toEqual([0, 0])
+    // 非八球按击球方累计有效进球，不再因缺少花色归属而丢失终身进球统计。
+    expect(rec.pocketedCounts).toEqual([1, 0])
   })
 })

@@ -17,6 +17,13 @@ export type PeerMsg =
   | { type: 'state'; balls: Ball[]; gameState: GameState }
   | { type: 'free-ball'; ballId: number }
   | { type: 'color-on'; ballId: number }
+  | { type: 'declare-push-out' }
+  | { type: 'choice-accept' }
+  | { type: 'choice-pass' }
+  | { type: 'break-accept' }
+  | { type: 'break-replay' }
+  | { type: 'break-eight-spot' }
+  | { type: 'break-eight-rerack' }
   | { type: 'miss-rerack' }
   | { type: 'miss-accept' }
   | { type: 'restart' }
@@ -41,7 +48,7 @@ export function encode(msg: ClientMsg | ServerMsg | PeerMsg): string {
   return JSON.stringify(msg)
 }
 
-const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'free-ball', 'color-on', 'miss-rerack', 'miss-accept', 'restart', 'leave'])
+const PEER_TYPES = new Set(['hello', 'shot', 'pick-pocket', 'place-cue', 'state', 'free-ball', 'color-on', 'declare-push-out', 'choice-accept', 'choice-pass', 'break-accept', 'break-replay', 'break-eight-spot', 'break-eight-rerack', 'miss-rerack', 'miss-accept', 'restart', 'leave'])
 const CLIENT_TYPES = new Set(['create-room', 'join-room', 'relay'])
 const SERVER_TYPES = new Set(['room-created', 'room-joined', 'room-full', 'room-not-found', 'peer', 'peer-left', 'room-closed', 'pong'])
 
@@ -58,13 +65,18 @@ function parse(raw: string, types: Set<string>): Record<string, unknown> | null 
 // 载荷校验：只校验 type 的旧实现对畸形消息（如 balls:'garbage'）原样放行，
 // 对端渲染/物理读取时一击崩溃。按类型检查必填字段与值域（对已知字段放行额外字段，便于演进）
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isInt = (v: unknown): v is number => isNum(v) && Number.isInteger(v)
 const isStr = (v: unknown): v is string => typeof v === 'string'
+const isBallId = (v: unknown): v is number => isInt(v) && v >= 0 && v <= 21
+const isObjectBallId = (v: unknown): v is number => isInt(v) && v >= 1 && v <= 21
 function isVec(v: unknown): v is Vec2 {
   return !!v && typeof v === 'object' && isNum((v as Vec2).x) && isNum((v as Vec2).y)
 }
 // 叫袋声明（十球/14.1）：{ ballId, pocket } 均可空字段放行（break/自由球无需声明）
 function isCall(v: unknown): v is { ballId: number; pocket: number } {
-  return !!v && typeof v === 'object' && isNum((v as { ballId?: unknown }).ballId) && isNum((v as { pocket?: unknown }).pocket)
+  return !!v && typeof v === 'object' &&
+    isInt((v as { ballId?: unknown }).ballId) && (v as { ballId: number }).ballId >= 1 && (v as { ballId: number }).ballId <= 21 &&
+    isInt((v as { pocket?: unknown }).pocket) && (v as { pocket: number }).pocket >= 0 && (v as { pocket: number }).pocket <= 5
 }
 // 玩法规则登记集合：create/join 携带 rule，服务器按此登记房间规则并随 room-joined 回传
 function isRule(v: unknown): v is Rule {
@@ -73,7 +85,7 @@ function isRule(v: unknown): v is Rule {
 function isBall(v: unknown): v is Ball {
   if (!v || typeof v !== 'object') return false
   const b = v as Record<string, unknown>
-  return isNum(b.id) && isVec(b.pos) && isVec(b.vel) && isNum(b.radius) && typeof b.inPlay === 'boolean'
+  return isBallId(b.id) && isVec(b.pos) && isVec(b.vel) && isNum(b.radius) && b.radius > 0 && b.radius <= 100 && typeof b.inPlay === 'boolean'
 }
 // 判别联合按 rule 校验变体字段：八球查 groups/streak，九球查 onBreak，十球/14.1 查 called，
 // 斯诺克查计分局内字段，一袋球查双袋口对局字段；未登记规则拒绝（防伪造/演进期畸形载荷）。公共字段统一先查
@@ -82,26 +94,40 @@ function isGameState(v: unknown): v is GameState {
   const g = v as Record<string, unknown>
   if (g.rule !== 'eightball' && g.rule !== 'nineball' && g.rule !== 'tenball' &&
       g.rule !== 'snooker' && g.rule !== 'straight' && g.rule !== 'onepocket') return false
-  const baseOk = isStr(g.mode) && isStr(g.phase) &&
+  const baseOk = (g.mode === 'pvp' || g.mode === 'ai' || g.mode === 'online') &&
+    (g.phase === 'break' || g.phase === 'play' || g.phase === 'free-ball' || g.phase === 'pick-pocket' || g.phase === 'game-over') &&
     (g.currentPlayer === 0 || g.currentPlayer === 1) &&
-    Array.isArray(g.pocketed) && g.pocketed.every(isNum) &&
+    Array.isArray(g.pocketed) && g.pocketed.every(isObjectBallId) && new Set(g.pocketed).size === g.pocketed.length &&
     (g.winner === null || g.winner === 0 || g.winner === 1) &&
     isStr(g.message) && typeof g.needsRerack === 'boolean' &&
     Array.isArray(g.scores) && g.scores.length === 2 && g.scores.every(isNum)
   if (!baseOk) return false
   switch (g.rule) {
     case 'eightball':
-      return Array.isArray(g.groups) && g.groups.length === 2 && isNum(g.streak)
+      return Array.isArray(g.groups) && g.groups.length === 2 &&
+        g.groups.every((group) => group === null || group === 'solid' || group === 'stripe') &&
+        isInt(g.streak) && g.streak >= 0 && (g.called === null || isCall(g.called)) &&
+        typeof g.breakChoicePending === 'boolean' && (g.breakChoicePlayer === 0 || g.breakChoicePlayer === 1) &&
+        typeof g.breakCueBehindHead === 'boolean' && Array.isArray(g.spotPending) && g.spotPending.every(isNum)
     case 'nineball':
       return typeof g.onBreak === 'boolean' &&
-        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum) &&
+        Array.isArray(g.foulStreaks) && g.foulStreaks.length === 2 && g.foulStreaks.every((n) => isInt(n) && n >= 0 && n <= 3) &&
+        typeof g.pushOutAvailable === 'boolean' && typeof g.pushOutActive === 'boolean' &&
+        typeof g.choicePending === 'boolean' && (g.choiceShooter === 0 || g.choiceShooter === 1)
     case 'tenball':
       return (g.called === null || isCall(g.called)) &&
-        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum) &&
+        Array.isArray(g.foulStreaks) && g.foulStreaks.length === 2 && g.foulStreaks.every((n) => isInt(n) && n >= 0 && n <= 3) &&
+        typeof g.pushOutAvailable === 'boolean' && typeof g.pushOutActive === 'boolean' &&
+        typeof g.choicePending === 'boolean' && (g.choiceShooter === 0 || g.choiceShooter === 1)
     case 'straight':
       return isNum(g.target) && (g.breakBallId === null || isNum(g.breakBallId)) &&
         (g.called === null || isCall(g.called)) &&
-        Array.isArray(g.spotPending) && g.spotPending.every(isNum)
+        Array.isArray(g.spotPending) && g.spotPending.every(isNum) &&
+        Array.isArray(g.foulStreaks) && g.foulStreaks.length === 2 && g.foulStreaks.every((n) => isInt(n) && n >= 0 && n <= 2) &&
+        typeof g.breakChoicePending === 'boolean' && (g.breakFoulPlayer === 0 || g.breakFoulPlayer === 1) &&
+        typeof g.fullRerack === 'boolean'
     case 'snooker':
       return isNum(g.redsLeft) && (g.colorOn === null || isNum(g.colorOn)) &&
         (g.freeBall === null || isNum(g.freeBall)) && typeof g.freeBallPending === 'boolean' &&
@@ -126,21 +152,36 @@ function decodePeerInner(m: Record<string, unknown>): PeerMsg | null {
     case 'hello':
       return m.role === 'host' || m.role === 'guest' ? m as PeerMsg : null
     case 'shot':
-      return isVec(m.dir) && isNum(m.power) && (m.tip === undefined || isVec(m.tip)) &&
+      return isVec(m.dir) && Math.hypot(m.dir.x, m.dir.y) > 1e-9 &&
+        isNum(m.power) && m.power >= 0 && m.power <= 1 &&
+        (m.tip === undefined || (isVec(m.tip) && Math.abs(m.tip.x) <= 0.7 && Math.abs(m.tip.y) <= 0.7)) &&
         (m.call === undefined || m.call === null || isCall(m.call)) ? m as PeerMsg : null
     case 'pick-pocket':
-      return isNum(m.pocketIndex) ? m as PeerMsg : null
+      return m.pocketIndex === 1 || m.pocketIndex === 3 ? m as PeerMsg : null
     case 'free-ball':
-      return isNum(m.ballId) ? m as PeerMsg : null
+      return isInt(m.ballId) && m.ballId >= 16 && m.ballId <= 21 ? m as PeerMsg : null
     case 'color-on':
-      return isNum(m.ballId) ? m as PeerMsg : null
+      return isInt(m.ballId) && m.ballId >= 16 && m.ballId <= 21 ? m as PeerMsg : null
     case 'miss-rerack':
     case 'miss-accept':
+    case 'declare-push-out':
+    case 'choice-accept':
+    case 'choice-pass':
+    case 'break-accept':
+    case 'break-replay':
+    case 'break-eight-spot':
+    case 'break-eight-rerack':
       return m as PeerMsg
     case 'place-cue':
       return isVec(m.pos) ? m as PeerMsg : null
     case 'state':
-      return Array.isArray(m.balls) && m.balls.every(isBall) && isGameState(m.gameState) ? m as PeerMsg : null
+      if (!Array.isArray(m.balls) || !m.balls.every(isBall) || !isGameState(m.gameState)) return null
+      {
+        const ids = m.balls.map((b) => b.id)
+        const maxId = m.gameState.rule === 'nineball' ? 9 : m.gameState.rule === 'tenball' ? 10 :
+          m.gameState.rule === 'snooker' ? 21 : 15
+        return ids.includes(0) && new Set(ids).size === ids.length && ids.every((id) => id <= maxId) ? m as PeerMsg : null
+      }
     case 'restart':
     case 'leave':
       return m as PeerMsg
